@@ -1,0 +1,110 @@
+# 模块七：AI 工程化实战（第 27–36 课）
+
+> 🧭 [返回总目录](../README.md) · ⬅️ 上一模块：[06-模块六-AI全栈进阶路线](../06-模块六-AI全栈进阶路线/README.md)
+
+> **本模块项目目标**：完成 `MilkTea Planet v0.7` —— 把 v0.6 的「教学版 AI（默认 mock + 关键词检索）」升级为**可上线级别的 AI 应用**：
+> - 接入真实大模型 + 真流式输出（OpenAI 兼容协议，可换 DeepSeek / 通义 / Kimi / OpenAI / Ollama / vLLM）
+> - 文档分块 → Embedding → 向量数据库（Qdrant / Pgvector）知识入库 Pipeline
+> - 混合检索（向量 + BM25）+ 查询改写 + Rerank + 引用/拒答
+> - 完整 RAG 评估体系（评估集、离线指标、CI 门禁、线上反馈闭环）
+> - Prompt 架构、多轮会话、防注入与 OWASP LLM Top 10 防护
+> - 缓存、分布式限流、熔断重试降级、知识库无停机更新
+> - Java 侧 AI 生态（Spring AI / LangChain4j）与 Python 微服务的取舍
+> - Agent / Tool Calling / ReAct / MCP 实战
+> - 可观测性（Prometheus + Grafana + OpenTelemetry + LLM 观测）与性能、成本优化
+> - 生产级综合架构、CI/CD、SLO、上线检查清单
+
+> **前置**：完成模块一～五（尤其第 23、25、26 课）。模块六是方向地图，本模块把地图上的每一项变成**可落地代码与验收标准**。
+>
+> **说明**：当前 `milktea-planet` 项目代码停留在 v0.6 骨架（AI 默认为 mock / 关键词检索）；本模块是 v0.7 的完整实现指南，建议学完一课、在项目里完成对应的一个小任务，再进入下一课。
+
+---
+
+## 📚 本模块课程
+
+| 序号 | 课程 | 核心产出 / 练习 | 文件 |
+| :--- | :--- | :--- | :--- |
+| 27 | 接入真实大模型与流式输出 | `llm_client.py` 封装、真流式 SSE、结构化输出、错误重试 | [打开](27-第27课-接入真实大模型与流式输出.md) |
+| 28 | Embedding、分块与向量数据库 | 文档入库 Pipeline、分块策略、Qdrant/Pgvector、增量更新 | [打开](28-第28课-Embedding分块与向量数据库.md) |
+| 29 | 混合检索、查询改写与 Rerank | BM25 + 向量 + RRF + Cross-Encoder 重排 + 引用组装 | [打开](29-第29课-混合检索查询改写与Rerank.md) |
+| 30 | RAG 评估与持续迭代 | 评估集、Hit/Recall/MRR/NDCG、Ragas、CI 评估门禁 | [打开](30-第30课-RAG评估与持续迭代.md) |
+| 31 | Prompt 工程、多轮会话与 AI 安全 | 模板版本化、会话记忆、注入防护、OWASP LLM Top 10 | [打开](31-第31课-Prompt工程多轮会话与AI安全.md) |
+| 32 | AI 服务工程化 | 语义缓存、Redis 令牌桶、Resilience4j、降级链、知识库蓝绿更新 | [打开](32-第32课-AI服务工程化缓存限流容错与更新.md) |
+| 33 | Java AI 生态 | Spring AI（ChatClient / Advisor / VectorStore / Tool）与 LangChain4j 实战 | [打开](33-第33课-JavaAI生态SpringAI与LangChain4j.md) |
+| 34 | Agent 与工具调用 | Tool Calling 循环、安全护栏、ReAct、MCP Server/Client 实战 | [打开](34-第34课-Agent与工具调用MCP实战.md) |
+| 35 | 可观测性、性能与成本 | Micrometer + Prometheus + Grafana + OpenTelemetry + Token 成本账 | [打开](35-第35课-可观测性性能与成本优化.md) |
+| 36 | 生产级 AI 全栈综合实战 | v0.7 目标架构、Compose 扩展、CI/CD、SLO、上线验收 | [打开](36-第36课-生产级AI全栈综合实战.md) |
+
+**配套附录**：[附录 G：AI 工程化术语速查与上线清单](../08-附录/G-AI工程化术语与上线清单.md)
+
+---
+
+## 🗺️ 本模块在 v0.7 中的目标架构
+
+```text
+前端（Vue 3，SSE 打字机 + 反馈按钮）
+   │  /api/ai/**
+   ▼
+Java 网关（鉴权 / 令牌桶限流 / 熔断重试 / 结果缓存 / 用户反馈 / traceId 透传）
+   │  HTTP + JSON / SSE
+   ▼
+Python AI 服务（FastAPI）
+   ├── 安全护栏（长度、注入检测、PII 脱敏）
+   ├── 多轮会话（Redis 记忆 + 查询改写）
+   ├── 检索流水线：BM25 + 向量检索 → RRF 融合 → Rerank 精排
+   ├── Prompt 模板（版本化）→ LLM 流式生成（OpenAI 兼容）
+   ├── 精确/语义缓存、限流、降级链
+   └── 评估指标、Token 用量与调用追踪
+   │
+   ├──▶ Qdrant / Pgvector（向量库）
+   ├──▶ Redis（会话、缓存、限流、KB 版本）
+   └──▶ 大模型 API / vLLM / Ollama
+```
+
+**可观测性外挂**：Prometheus + Grafana（指标面板）、OpenTelemetry Collector + Jaeger/Tempo（链路）、Langfuse（LLM 调用与 Prompt 版本观测，可选）。
+
+---
+
+## 📦 目录演进建议（在现有 `milktea-planet/ai-service/` 上扩展）
+
+```text
+ai-service/
+├── ai_service.py              # FastAPI 入口（v0.6 现有）
+├── knowledge_base.py          # 种子知识库（保留可作兜底检索）
+├── llm_client.py              # 第 27 课：真实 LLM 客户端（普通 + 流式 + 重试）
+├── embeddings.py              # 第 28 课：Embedding 客户端
+├── chunking.py                # 第 28 课：分块
+├── vector_store.py            # 第 28 课：Qdrant 封装（可换 Pgvector）
+├── ingest.py                  # 第 28 课：知识入库 CLI
+├── retrieval.py               # 第 29 课：BM25 + 向量 + RRF + Rerank
+├── query_rewrite.py           # 第 29 课：多轮指代改写
+├── prompts.py                 # 第 31 课：版本化 Prompt 模板
+├── guardrails.py              # 第 31 课：输入/输出安全检查、脱敏
+├── session_store.py           # 第 31 课：Redis 会话记忆
+├── cache.py                   # 第 32 课：精确缓存 / 语义缓存
+├── rate_limit.py              # 第 32 课：Redis 令牌桶 Lua
+├── telemetry.py               # 第 35 课：Prometheus 指标 + OTel + 结构化日志
+├── agent.py                   # 第 34 课：Tool Calling Agent 循环
+├── mcp_server.py              # 第 34 课：MCP 工具服务（可选）
+├── evaluation/
+│   ├── dataset.jsonl          # 第 30 课：金标评估集
+│   ├── evaluate_retrieval.py  # 第 30 课：检索指标
+│   └── evaluate_generation.py # 第 30 课：生成指标（Ragas / 离线降级）
+└── tests/                     # 单元测试 + 评估门禁
+```
+
+---
+
+## 🧪 每个阶段怎么验收
+
+每课末尾都有「课后练习 / 验收」。最低要求：
+
+- 代码能本地/容器运行，有可复现的命令；
+- 关键路径有单测或评估脚本；
+- 有降级方案：**LLM 挂了、向量库挂了、Rerank 挂了，用户得到的是降级回答而不是 500**；
+- 指标能看：延迟、Token、降级率、检索命中情况；
+- 安全不倒退：密钥不进仓库，前端渲染防 XSS，写操作工具需确认。
+
+---
+
+> 🧭 [返回总目录](../README.md) · [开始第 27 课](27-第27课-接入真实大模型与流式输出.md)

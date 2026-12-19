@@ -3,7 +3,7 @@
 > 给新会话里的 Claude：先读本文件，再看 `notes/00-新手上路指南.md` 与 `milktea-planet/README.md`。
 > 最后更新：2026-12-19。用户是中文学习者，项目入门阶段，回答用中文，先结论后细节，代码与原理并重。
 >
-> Git：`JavaLearn/` 已初始化为独立仓库（分支 `main`，未配置 remote，不提交到 GitHub；也**不要提交到上层家目录仓库 `wzyhome`**）。当前为干净基线状态，跟随学习做练习时建议每次小步 commit。
+> Git：`JavaLearn/` 已初始化为独立仓库（分支 `main`，未配置 remote，不提交到 GitHub；也**不要提交到上层家目录仓库 `wzyhome`**）。基线提交 `06bf255` 后新增了模块七/附录 G 文档（截 2026-12-19 未再 commit，工作区有未提交改动）；按用户要求才提交。
 
 ---
 
@@ -12,13 +12,14 @@
 ```text
 C:\Users\wzyls\Desktop\JavaLearn\
 ├── CLAUDE.md                        # 本文件（项目上下文，新会话先读）
-├── Javanode.md                      # 原始完整笔记（单文件，26 课 + 加餐 + 6 附录 + 结语，约 760KB / 54 万字符）
+├── Javanode.md                      # 原始完整笔记（单文件，36 课 + 加餐 + 7 附录 + 结语，含模块七 AI 工程化实战；约 1.05MB / 76 万字符，20,238 行）
 ├── notes/                           # 分层分册版笔记（与 Javanode.md 内容同步的拆分副本）
 │   ├── README.md                    # 分册总目录（先看这个）
 │   ├── 00-新手上路指南.md            # 零基础入门路线（玩起来 → 三条链路 → 选路线 → 动手）
 │   ├── 00-项目总览与学习路线.md
 │   ├── 01-模块一-Java基础与面向对象/ … 06-模块六-AI全栈进阶路线/
-│   └── 07-附录/                     # A 数据库脚本、B 依赖、C 配置对照、D 踩坑、E 面试、F 验收、结语
+│   ├── 07-模块七-AI工程化实战/        # 第 27–36 课（第二册）：真 LLM 流式、向量库、混合检索/Rerank、评估、安全、工程化、Java AI 生态、Agent/MCP、观测成本、生产实战
+│   └── 08-附录/                     # A 数据库脚本、B 依赖、C 配置对照、D 踩坑、E 面试、F 验收、G AI 工程化术语与上线清单、结语
 └── milktea-planet/                  # 可运行的全栈项目（按笔记搭建，v0.6）
     ├── README.md                    # 架构、启动、已实现功能、简化项、构建与联调记录（改代码后要更新它）
     ├── .env.example / .gitignore
@@ -58,6 +59,7 @@ C:\Users\wzyls\Desktop\JavaLearn\
   - `POST /api/rag/chat`、`POST /api/rag/chat/stream`：知识库检索 → 拼 Prompt → 生成回答。
   - `generate_answer()`：**未配置 `LLM_BASE_URL/LLM_API_KEY` 时走 mock 模板回答**（当前运行状态即如此）；配置后调用 OpenAI 兼容 `/chat/completions`（默认 `LLM_MODEL=deepseek-chat`，可换通义/DeepSeek/OpenAI/Ollama/vLLM 等）。
   - 检索为中文二元组/停用词打分，无向量库（是笔记模块六的进阶方向）。
+- **模块七（第 27–36 课）与附录 G 已写入笔记（2026-12-19）**：AI 工程化实战全 10 课 + 术语/上线清单，是 v0.7 的实现指南与验收标准。**项目代码尚未按模块七改造，仍是 v0.6（AI 默认 mock/关键词检索）**；若用户要升级项目，按模块七 P1–P8 分阶段做并同步更新 README。
 - **鉴权**：Spring Security 6 `SecurityFilterChain`；`JwtAuthenticationFilter` 解析 `Authorization: Bearer <jwt>`；权限名 `ROLE_<JWT角色>`（`hasRole("ADMIN")`）；`@AuthenticationPrincipal Long memberId` 取当前会员。
   - 安全配置要点：CSRF 关闭、无状态 Session、CORS 允许 `localhost:*`、`DispatcherType.ASYNC/ERROR` permitAll（SSE 异步派发需要）。
 - **默认账号**（密码 `123456`，BCrypt 哈希已写入 `sql/init.sql`）：
@@ -155,7 +157,7 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 - 发 MQ 失败目前仅 catch 记日志（无 Outbox / 本地消息表补偿）；`chat_history` 仅非流式 `/api/ai/chat` 写入，流式 `/chat/stream` 暂未落库；`/api/ai/chat/stream` 失败前端未自动回退非流式。
 - 前端：无管理员后台页、无 AI 推荐展示页；Element Plus 全量引入主 chunk 偏大；无 404 页。
 - 业务：一次订单只能下一种饮品×数量，无购物车多商品；优惠券/积分表与消费者已通但下单未使用券/积分；订单状态无 `MAKING/DONE` 流转接口、无退款；定时任务多实例未加 ShedLock/XXL-JOB。
-- 笔记模块六（向量库 Embedding/Rerank、RAG 评估集、Spring AI/LangChain4j、可观测性、Agent/MCP 等）是进阶方向，尚未实现。
+- 笔记模块六是路线图；**模块七已给出完整 AI 工程化实战内容（文档+代码示例）**，但 `milktea-planet` 项目代码尚未实现这些升级（仍 v0.6）。
 
 ---
 
