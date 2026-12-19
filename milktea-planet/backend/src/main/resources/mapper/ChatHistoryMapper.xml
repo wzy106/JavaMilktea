@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.milktea.planet.mapper.ChatHistoryMapper">
+
+    <insert id="insert" parameterType="ChatHistory" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO chat_history (member_id, question, answer, hit, degraded, latency_ms)
+        VALUES (#{memberId}, #{question}, #{answer}, #{hit}, #{degraded}, #{latencyMs})
+    </insert>
+
+    <select id="selectByMemberId" resultType="ChatHistory">
+        SELECT id, member_id, question, answer, hit, degraded, latency_ms, created_at
+        FROM chat_history
+        WHERE member_id = #{memberId}
+        ORDER BY id DESC
+        LIMIT 50
+    </select>
+
+</mapper>

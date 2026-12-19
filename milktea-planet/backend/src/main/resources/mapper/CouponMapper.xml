@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.milktea.planet.mapper.CouponMapper">
+
+    <!-- 唯一索引 uk_coupon_member_order_type 兜底消费幂等：重复插入被 IGNORE，不会重复发券 -->
+    <insert id="insertIgnore">
+        INSERT IGNORE INTO coupons (member_id, order_id, type, amount_cents, expires_at)
+        VALUES (#{memberId}, #{orderId}, #{type}, #{amountCents}, #{expiresAt})
+    </insert>
+
+</mapper>

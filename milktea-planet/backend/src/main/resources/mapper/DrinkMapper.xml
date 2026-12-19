@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.milktea.planet.mapper.DrinkMapper">
+
+    <select id="selectOnSale" resultType="Drink">
+        SELECT id, name, category, price_cents, stock, on_sale, created_at
+        FROM drinks
+        <where>
+            on_sale = 1
+            <if test="keyword != null and keyword != ''">
+                AND name LIKE CONCAT('%', #{keyword}, '%')
+            </if>
+            <if test="category != null and category != ''">
+                AND category = #{category}
+            </if>
+        </where>
+        ORDER BY id
+    </select>
+
+    <select id="selectById" resultType="Drink">
+        SELECT id, name, category, price_cents, stock, on_sale, created_at
+        FROM drinks
+        WHERE id = #{id}
+    </select>
+
+    <insert id="insert" parameterType="Drink" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO drinks (name, category, price_cents, stock, on_sale)
+        VALUES (#{name}, #{category}, #{priceCents}, #{stock}, #{onSale})
+    </insert>
+
+    <update id="updateStockSet">
+        UPDATE drinks
+        SET stock = #{stock}
+        WHERE id = #{id}
+    </update>
+
+    <update id="deductStock">
+        UPDATE drinks
+        SET stock = stock - #{quantity}
+        WHERE id = #{drinkId} AND stock &gt;= #{quantity} AND on_sale = 1
+    </update>
+
+    <update id="updateStockAdd">
+        UPDATE drinks
+        SET stock = stock + #{quantity}
+        WHERE id = #{drinkId}
+    </update>
+
+</mapper>

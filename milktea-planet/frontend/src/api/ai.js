@@ -1,0 +1,105 @@
+import http from './http'
+import { getToken, clearToken } from '@/utils/token'
+
+export const recommend = (data) => http.post('/ai/recommend', data)
+export const askAi = (data) => http.post('/ai/chat', data)
+
+/**
+ * 流式调用 AI 客服：SSE over fetch（可自定义 Authorization Header + AbortController）
+ * @param {Object} options
+ * @param {string} options.question
+ * @param {AbortSignal} [options.signal]
+ * @param {(chunk: string) => void} [options.onDelta]
+ * @param {(payload: object|null, aborted: boolean) => void} [options.onDone]
+ * @param {(error: Error) => void} [options.onError]
+ */
+export async function askAiStream({ question, signal, onDelta, onDone, onError }) {
+  const base = import.meta.env.VITE_API_BASE_URL || '/api'
+  const token = getToken()
+
+  try {
+    const resp = await fetch(
+      `${base}/ai/chat/stream?question=${encodeURIComponent(question)}`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'text/event-stream',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        signal,
+      }
+    )
+
+    if (!resp.ok) {
+      let message = `请求失败（HTTP ${resp.status}）`
+      try {
+        const body = await resp.json()
+        message = body.message || message
+      } catch {
+        /* 响应不是 JSON */
+      }
+      if (resp.status === 401) {
+        clearToken()
+        const current = window.location.pathname + window.location.search
+        if (!current.startsWith('/login')) {
+          window.location.href = `/login?redirect=${encodeURIComponent(current)}`
+        }
+      }
+      throw new Error(message)
+    }
+    if (!resp.body) throw new Error('当前浏览器不支持流式读取')
+
+    const reader = resp.body.getReader()
+    const decoder = new TextDecoder('utf-8')
+    let buffer = ''
+    let finished = false
+
+    const handleEvent = (rawPayload) => {
+      if (rawPayload === '[DONE]') return
+      let payload
+      try {
+        payload = JSON.parse(rawPayload)
+      } catch {
+        payload = { type: 'delta', content: rawPayload }
+      }
+      if (payload.type === 'delta') {
+        onDelta?.(payload.content || '')
+      } else if (payload.type === 'done') {
+        finished = true
+        onDone?.(payload, false)
+      } else if (payload.type === 'error') {
+        finished = true
+        onError?.(new Error(payload.message || 'AI 服务异常'))
+      }
+    }
+
+    while (!finished) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+
+      const blocks = buffer.split(/\r?\n\r?\n/)
+      buffer = blocks.pop() || ''
+      for (const block of blocks) {
+        const dataLines = block
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).replace(/^ /, ''))
+        if (dataLines.length) handleEvent(dataLines.join('\n'))
+        if (finished) break
+      }
+    }
+
+    if (finished) {
+      await reader.cancel().catch(() => {})
+    } else {
+      onDone?.(null, false)
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') {
+      onDone?.(null, true)
+    } else {
+      onError?.(e)
+    }
+  }
+}

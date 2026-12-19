@@ -1,0 +1,21 @@
+# 统一换行符：Git 仓库内保存 LF，Windows 检出时文本自动转换
+* text=auto
+
+# 脚本/容器相关必须保持 LF（避免 Windows 检出后 mvnw 在 Git Bash / Linux 容器里出现 \r 错误）
+*.sh text eol=lf
+mvnw text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+Dockerfile text eol=lf
+*.conf text eol=lf
+
+# Windows 批处理保持 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制文件
+*.jar binary
+*.png binary
+*.jpg binary
+*.ico binary

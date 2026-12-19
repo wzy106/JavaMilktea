@@ -1,0 +1,4 @@
+# Docker Compose 环境下的覆盖配置（也可以通过环境变量覆盖，见根目录 docker-compose.yml）
+logging:
+  level:
+    com.milktea.planet.mapper: INFO

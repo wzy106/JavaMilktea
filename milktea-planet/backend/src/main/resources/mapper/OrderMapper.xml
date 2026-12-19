@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.milktea.planet.mapper.OrderMapper">
+
+    <insert id="insertOrder" parameterType="Order" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO orders (order_no, member_id, status, total_cents)
+        VALUES (#{orderNo}, #{memberId}, #{status}, #{totalCents})
+    </insert>
+
+    <insert id="insertOrderItem" parameterType="OrderItem" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO order_items (order_id, drink_id, drink_name, unit_price_cents, quantity)
+        VALUES (#{orderId}, #{drinkId}, #{drinkName}, #{unitPriceCents}, #{quantity})
+    </insert>
+
+    <select id="selectOrderById" resultType="Order">
+        SELECT id, order_no, member_id, status, total_cents, created_at, paid_at
+        FROM orders
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectItemsByOrderId" resultType="OrderItem">
+        SELECT id, order_id, drink_id, drink_name, unit_price_cents, quantity
+        FROM order_items
+        WHERE order_id = #{orderId}
+        ORDER BY id
+    </select>
+
+    <select id="selectOrdersByMemberId" resultType="Order">
+        SELECT id, order_no, member_id, status, total_cents, created_at, paid_at
+        FROM orders
+        WHERE member_id = #{memberId}
+        ORDER BY id DESC
+    </select>
+
+    <update id="updateStatusPaid">
+        UPDATE orders
+        SET status = 'PAID', paid_at = NOW()
+        WHERE id = #{id} AND status = 'UNPAID'
+    </update>
+
+    <update id="cancelOrder">
+        UPDATE orders
+        SET status = 'CANCELLED'
+        WHERE id = #{orderId} AND member_id = #{memberId} AND status = 'UNPAID'
+    </update>
+
+    <update id="cancelTimeoutOrder">
+        UPDATE orders
+        SET status = 'CANCELLED'
+        WHERE id = #{orderId} AND status = 'UNPAID'
+    </update>
+
+    <select id="selectUnpaidBefore" resultType="Order">
+        SELECT id, order_no, member_id, status, total_cents, created_at, paid_at
+        FROM orders
+        WHERE status = 'UNPAID' AND created_at &lt; #{deadline}
+        ORDER BY id
+        LIMIT #{limit}
+    </select>
+
+</mapper>
