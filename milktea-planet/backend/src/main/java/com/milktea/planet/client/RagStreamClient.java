@@ -41,11 +41,14 @@ public class RagStreamClient {
         this.objectMapper = objectMapper;
     }
 
-    public void streamChat(Long memberId, String question, SseEmitter emitter) {
+    public void streamChat(Long memberId, String question, String sessionId, SseEmitter emitter) {
         try {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("question", question);
             body.put("user_id", memberId);
+            if (sessionId != null && !sessionId.isBlank()) {
+                body.put("session_id", sessionId);       // P5：多轮会话
+            }
             String json = objectMapper.writeValueAsString(body);
 
             HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(

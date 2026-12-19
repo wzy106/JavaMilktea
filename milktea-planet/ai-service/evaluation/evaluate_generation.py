@@ -1,0 +1,121 @@
+"""
+生成质量冒烟评估脚本（P4，教学/CI 用，无需 Ragas 依赖）
+调用 RAG HTTP 接口（默认 http://localhost:8000）对 dataset 采样，检查：
+  - 拒答正确率（should_abstain 行应 hit=false；普通行应 hit=true）
+  - 引用率（答案包含 [1] 等引用编号）
+  - 关键信息关键词覆盖率（对 reference_answer 的重要词做粗粒度检查）
+  - 降级率、平均耗时
+用法：
+  python evaluation/evaluate_generation.py --limit 8 --report evaluation/reports/generation_eval.json
+选择真实 LLM 时可加 --base-url http://localhost:8000；若只做离线 mock 也要保证服务已启动。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _post(base_url: str, question: str, user_id: int, session_id: str, timeout: int = 90) -> dict:
+    payload = json.dumps({"question": question, "user_id": user_id, "session_id": session_id},
+                         ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(base_url.rstrip("/") + "/api/rag/chat", data=payload,
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _keywords(text: str) -> set[str]:
+    """抽取数字/金额/关键中文词（粗粒度；只看是否出现在回答中）"""
+    bits = set(re.findall(r"\d+(?:\.\d+)?", text or ""))
+    for run in re.findall(r"[\u4e00-\u9fff]{2,}", text or ""):
+        for i in range(0, len(run) - 1, 2):
+            bits.add(run[i:i + 2])
+    return bits
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base-url", default="http://localhost:8000")
+    parser.add_argument("--dataset", default=str(ROOT / "evaluation" / "dataset.jsonl"))
+    parser.add_argument("--limit", type=int, default=0, help="只跑前 N 条（0=全部）")
+    parser.add_argument("--report", default=str(ROOT / "evaluation" / "reports" / "generation_eval.json"))
+    parser.add_argument("--gate", action="store_true")
+    args = parser.parse_args()
+
+    rows = [json.loads(l) for l in Path(args.dataset).read_text(encoding="utf-8").splitlines() if l.strip()]
+    if args.limit > 0:
+        rows = rows[:args.limit]
+
+    results = []
+    for idx, row in enumerate(rows):
+        t0 = time.time()
+        try:
+            resp = _post(args.base_url, row["question"], user_id=10000 + idx, session_id=f"eval{idx}")
+            # Python 服务直接返回 ChatResponse；若走 Java 网关则是 Result{code,message,data}，两种都兼容
+            data = resp.get("data") if isinstance(resp, dict) and isinstance(resp.get("data"), dict) else (resp or {})
+            status = "ok"
+        except Exception as e:
+            data = {}
+            status = f"error:{e}"
+        elapsed = round(time.time() - t0, 2)
+        answer = data.get("answer") or ""
+        hit = bool(data.get("hit"))
+        should_abstain = bool(row.get("should_abstain"))
+        refusal_ok = (not hit) if should_abstain else hit
+        has_citation = bool(re.search(r"\[\d+\]", answer))
+        ref = row.get("reference_answer", "")
+        kw = _keywords(ref)
+        kw_hit = len([k for k in kw if k in answer]) / len(kw) if kw else 0.0
+        results.append({
+            "id": row["id"], "question": row["question"], "status": status,
+            "hit": hit, "should_abstain": should_abstain, "refusal_ok": refusal_ok,
+            "has_citation": has_citation, "keyword_coverage": round(kw_hit, 3),
+            "degraded": data.get("degraded"), "degraded_stage": data.get("degraded_stage"),
+            "latency_s": elapsed, "answer_preview": answer[:120],
+        })
+
+    ok_rows = [r for r in results if r["status"] == "ok"]
+    report = {
+        "total": len(results),
+        "errors": len(results) - len(ok_rows),
+        "refusal_accuracy": round(sum(1 for r in results if r["refusal_ok"]) / max(1, len(results)), 3),
+        "citation_rate": round(sum(1 for r in ok_rows if r["has_citation"]) / max(1, len(ok_rows)), 3),
+        "avg_keyword_coverage": round(sum(r["keyword_coverage"] for r in ok_rows) / max(1, len(ok_rows)), 3),
+        "degraded_rate": round(sum(1 for r in ok_rows if r["degraded"]) / max(1, len(ok_rows)), 3),
+        "avg_latency_s": round(sum(r["latency_s"] for r in ok_rows) / max(1, len(ok_rows)), 2),
+        "results": results,
+    }
+    text = json.dumps(report, ensure_ascii=False, indent=2)
+    print(json.dumps({k: v for k, v in report.items() if k != "results"}, ensure_ascii=False, indent=2))
+    for r in results:
+        print(f"  {r['id']} hit={r['hit']} refusal_ok={r['refusal_ok']} cite={r['has_citation']} "
+              f"kw={r['keyword_coverage']} degraded={r['degraded']} {r['latency_s']}s")
+    if args.report:
+        out = Path(args.report)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+    if args.gate:
+        failures = []
+        if report["errors"] > 0:
+            failures.append(f"errors={report['errors']}")
+        if report["refusal_accuracy"] < 0.8:
+            failures.append(f"refusal_accuracy={report['refusal_accuracy']}<0.8")
+        if report["citation_rate"] < 0.7:
+            failures.append(f"citation_rate={report['citation_rate']}<0.7")
+        if failures:
+            print("[GATE FAIL] " + "; ".join(failures))
+            return 1
+        print("[GATE PASS]")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

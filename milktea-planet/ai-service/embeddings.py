@@ -27,16 +27,22 @@ class EmbeddingConfig:
     dimension: int = 1024
     batch_size: int = 16
     timeout_seconds: float = 20.0
+    # 有些 Embedding 模型（text-embedding-3-*/qwen3-embedding）支持 dimensions 参数缩短维度
+    send_dimensions: bool = False
 
     @classmethod
     def from_env(cls) -> "EmbeddingConfig":
+        # Embedding 未单独配置时，默认复用 LLM 的 base_url / api_key（OpenCode Go 同一把 key、同一 base）
+        base_url = os.getenv("EMBEDDING_BASE_URL", "").strip().rstrip("/") or os.getenv("LLM_BASE_URL", "").strip().rstrip("/")
+        api_key = os.getenv("EMBEDDING_API_KEY", "").strip() or os.getenv("LLM_API_KEY", "").strip()
         return cls(
-            base_url=os.getenv("EMBEDDING_BASE_URL", "").strip().rstrip("/"),
-            api_key=os.getenv("EMBEDDING_API_KEY", "").strip(),
+            base_url=base_url,
+            api_key=api_key,
             model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3").strip(),
             dimension=int(os.getenv("EMBEDDING_DIMENSION", "1024")),
             batch_size=int(os.getenv("EMBEDDING_BATCH_SIZE", "16")),
             timeout_seconds=float(os.getenv("EMBEDDING_TIMEOUT_SECONDS", "20")),
+            send_dimensions=os.getenv("EMBEDDING_SEND_DIMENSIONS", "false").strip().lower() in ("1", "true", "yes", "on"),
         )
 
     @property
@@ -71,12 +77,18 @@ class EmbeddingClient:
             return [fake_embedding(t, self.config.dimension) for t in texts]
 
         url = f"{self.config.base_url}/embeddings"
-        headers = {"Authorization": f"Bearer {self.config.api_key}", "Content-Type": "application/json"}
+        headers = {
+            "Authorization": f"Bearer {self.config.api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "milktea-planet-ai/0.7.0",
+        }
         all_vectors: list[list[float]] = []
 
         for i in range(0, len(texts), self.config.batch_size):
             batch = texts[i:i + self.config.batch_size]
             payload = {"model": self.config.model, "input": batch, "encoding_format": "float"}
+            if self.config.send_dimensions:
+                payload["dimensions"] = self.config.dimension
             last_err: Exception | None = None
             for attempt in range(3):
                 try:

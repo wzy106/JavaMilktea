@@ -1,6 +1,6 @@
 # 🧋 奶茶星球 MilkTea Planet
 
-> 按 `notes/` 分层笔记搭建的「智能点单 + AI 客服」全栈项目骨架（v0.6，AI 服务已开始按模块七升级到 v0.7：P1 真模型流式 + P2 向量入库已完成，见文末进度）。
+> 按 `notes/` 分层笔记搭建的「智能点单 + AI 客服」全栈项目（**v0.7.0 核心已完成**：OpenCode Go 真模型 + 流式、Qdrant 真实向量入库、混合检索、评估、护栏/会话、缓存/限流/熔断、可观测指标，详见文末与 `../notes/08-附录/H-v0.7落地记录与OpenCodeGo配置.md`）。
 >
 > 👋 **第一次看这个项目？** 先看 [新手上路指南](../notes/00-新手上路指南.md) —— 从「跑起来玩一遍 → 架构地图 → 三条请求链路 → 选学习路线」带你入门。
 
@@ -45,7 +45,7 @@ npm run dev
 ## 一键构建
 
 ```bash
-# 后端：编译 + 单元测试 + 打包 target/milktea-planet-backend-0.6.0.jar
+# 后端：编译 + 单元测试 + 打包 target/milktea-planet-backend-0.7.0.jar
 cd backend && ./mvnw clean package
 
 # 前端：依赖安装 + Vite 生产构建 -> frontend/dist
@@ -69,7 +69,7 @@ docker compose up -d --build
 
 - 新手上路指南：`../notes/00-新手上路指南.md`
 - 项目总览与学习路线：`../notes/00-项目总览与学习路线.md`
-- **AI 工程化实战（第二册，v0.7 升级指南）**：`../notes/07-模块七-AI工程化实战/README.md` —— 真模型流式、向量库/Qdrant、混合检索+Rerank、评估、安全、限流容错、Spring AI/LangChain4j、Agent/MCP、可观测性与上线。**注意：当前项目代码仍是 v0.6 骨架（AI 默认 mock/关键词检索），尚未按模块七改造。**
+- **AI 工程化实战（第二册，v0.7 升级指南）**：`../notes/07-模块七-AI工程化实战/README.md` —— 真模型流式、向量库/Qdrant、混合检索+Rerank、评估、安全、限流容错、Spring AI/LangChain4j、Agent/MCP、可观测性与上线。**v0.7 核心（P1–P7）已按该模块落地，实测记录见 `../notes/08-附录/H-v0.7落地记录与OpenCodeGo配置.md`。**
 - 后端：第 1–22 课；AI 服务：第 23、25 课；容器化：第 24 课；前端：第 26 课
 - 附录：数据库脚本、依赖清单、配置对照、踩坑速查、面试题、验收清单、AI 工程化术语与上线清单（`../notes/08-附录/`）
 
@@ -131,7 +131,7 @@ milktea-planet/
 - 前端：登录/注册、菜单点单、我的订单（支付/取消）、AI 客服流式打字机 + Markdown 安全渲染 + 来源引用；Axios 拦截器、Pinia、路由守卫。
 - 可观测/运维：Actuator health、AOP 操作审计日志、定时任务线程池、优雅停机线程池配置；Dockerfile 与 Compose 六服务编排。
 
-### 骨架阶段的有意简化（后续按笔记继续迭代）
+### v0.6 骨架阶段的有意简化（v0.7 已解决大部分，剩余见文末）
 
 - 定时任务未接入 ShedLock/XXL-JOB（多实例部署时依赖条件更新幂等兜底，见笔记第 22 课）。
 - 发券/积分消费者为最小可用实现；生产可补充本地消息表（Outbox）与延迟重试（笔记第 19 课）。
@@ -141,7 +141,7 @@ milktea-planet/
 
 ## 构建验证记录
 
-- 后端：`./mvnw clean package` ✅ —— 55 个 Java 源文件编译通过，`JwtUtilsTest` 3/3 通过，产出 `backend/target/milktea-planet-backend-0.6.0.jar`（Spring Boot 可执行 JAR）。
+- 后端：`./mvnw clean package` ✅ —— 57 个 Java 源文件编译通过，`JwtUtilsTest` 3/3 通过，产出 `backend/target/milktea-planet-backend-0.7.0.jar`（Spring Boot 可执行 JAR）。
 - 前端：`npm install && npm run build` ✅ —— Vite 6 生产构建成功，产出 `frontend/dist/`（含按路由拆分的 JS/CSS 资源；Element Plus 全量引入使主 chunk 较大，可按需引入优化）。
 - Python：`python -m py_compile` ✅ + venv 安装依赖后用 FastAPI TestClient 冒烟测试通过（健康检查、推荐、RAG 命中/未命中、SSE 流式事件）。
 - Compose：`docker compose config -q` ✅ 配置校验通过。
@@ -173,47 +173,74 @@ milktea-planet/
 > 联调完成后已重新导入 `sql/init.sql` 并清空 Redis，数据库恢复到初始干净状态（饮品库存 100/80/60，仅保留 2 个种子账号）。
 > 停止项目：`docker compose down`；连数据卷一起清空：`docker compose down -v`。
 
-## v0.7 AI 工程化升级进度（按笔记模块七）
+## 🔌 OpenCode Go 接入配置（已接入，Key 在本地 .env）
 
-> 2026-12-19 开始按 `notes/07-模块七-AI工程化实战/` 升级；目前完成 **P1 + P2**，其余阶段待继续。
+项目已按你的 OpenCode Go 套餐预置好配置（来自 `https://opencode.ai/zen/go/v1/models` 的模型元数据与 `https://opencode.ai/docs/console/go/`）：
 
-### ✅ P1：接入真实大模型与流式输出（第 27 课）
+| 项 | 值 | 说明 |
+| :--- | :--- | :--- |
+| OpenAI 兼容 Base URL | `https://opencode.ai/inference/go/openai/v1` | 对话与 Embedding 同端点 |
+| LLM 模型 | `deepseek-v4.1-flash` | 1M 上下文；也支持 `deepseek-v4-pro`、`glm-5.3`、`kimi-k3` 等（按套餐可用为准） |
+| OpenCode 必需请求头 | `x-opencode-session: <稳定会话ID>`、清晰的 `User-Agent` | 已在 `llm_client.py` 支持（`LLM_SESSION_HEADER=x-opencode-session`、`LLM_USER_AGENT=milktea-planet-ai/0.7.0`）；缺少会被网关 400 `MissingSessionID` |
+| Embedding 模型 | `qwen3-embedding-8b`，`dimensions=1024` | 与 `LLM_*` 同一把 Key；`EMBEDDING_API_KEY` 留空时自动复用 `LLM_API_KEY`；`EMBEDDING_SEND_DIMENSIONS=true` |
+| 流式参数 | `LLM_STREAM_INCLUDE_USAGE=false` | 不发送 `stream_options`，避免兼容网关拒绝 |
+| 配置文件 | `milktea-planet/.env`（已 `.gitignore`） | 用户已填入 `LLM_API_KEY` → `/health` 返回 `llm_enabled:true`（Key 不提交/不展示） |
 
-- 新增 `ai-service/llm_client.py`：`LLMClient` 封装 OpenAI 兼容 `/chat/completions`；全局连接池、连接 3s / 总超时可配、只对 429/5xx/网络超时退避重试（抖动）、400/401/404 不重试、流式已输出部分后不重放；返回 usage。
-- 新增 `ai-service/prompts.py`：版本化 `PROMPT_VERSION=2026-12-19-v1`，指令/资料分离（`<reference>` / `<question>`），防注入系统规则，统一 `REFUSAL_TEXT`。
-- `ai-service/ai_service.py`：
-  - v0.7.0；FastAPI `lifespan` 管理 `LLMClient` 单例的创建与关闭；
-  - `/api/rag/chat` 非流式调用真实模型，失败/未配置自动降级 mock 模板；
-  - `/api/rag/chat/stream` 使用真实 `stream=True` 逐 delta 推送；保留 `delta/done/error + [DONE]` 契约；
-  - `ChatResponse` 与 `done` 事件新增 `degraded_stage`、`prompt_version`；`/health` 返回 `llm_enabled`；
-  - **未配置 `LLM_*` 时 `degraded=true`**（明确告知当前是 mock 回答，而不是假装真模型）。
-- 配置：`.env.example` 增加 `LLM_TEMPERATURE/MAX_TOKENS/TIMEOUT_SECONDS/MAX_RETRIES`；`docker-compose.yml` 为 `python-ai` 注入这些变量。
-- Java 网关：`RestTemplateConfig` 读超时 10s → 35s（与 LLM 30s 超时匹配）；`RagStreamClient` 透传 `X-Trace-Id`。
-- 测试：`ai-service/tests/test_llm_client.py`（成功/429 重试/400 不重试/流式解析/流出中途失败不重试/未配置报错）、`test_prompts_and_api.py`（Prompt 隔离与 mock API）。
+### 👉 配置步骤（本机已填好 Key；换机器/重装时照做）
 
-### ✅ P2：Embedding、分块与向量数据库（第 28 课）
+1. 打开 `C:\Users\wzyls\Desktop\JavaLearn\milktea-planet\.env`，找到 `LLM_API_KEY=` 这一行：
 
-- 新增 `ai-service/chunking.py`：结构感知 Markdown 切块 + 标点感知切分 + `content_version` + 确定性 `chunk_id`（uuid5，重跑幂等）。
-- 新增 `ai-service/embeddings.py`：OpenAI 兼容 `/embeddings` 批量客户端（按 index 排序、重试、超时）；未配置时使用确定性伪向量（仅验证流程，带明确警告）。
-- 新增 `ai-service/vector_store.py`：Qdrant HTTP 封装（集合维度校验/创建、payload 索引、批量 upsert、按 doc_id 删除、带 visibility 过滤的向量检索、count、health）。
-- 新增 `ai-service/ingest.py`：知识入库 CLI（dry-run / 实际入库），6 篇门店知识 → 6 个 chunk（当前文档均 <450 字），先删旧块再 upsert，重跑保持 `points_count=6`。
-- `docker-compose.yml`：新增 `qdrant` 服务（`qdrant/qdrant:v1.12.4`，6333/6334）与 `qdrant-data` 卷；`python-ai` 注入 `EMBEDDING_*`、`QDRANT_URL=http://qdrant:6333`。
-- 测试：`ai-service/tests/test_chunking_and_embeddings.py`（分块/确定性 ID/伪向量归一化/真实 Embedding 响应排序）。
+   ```dotenv
+   LLM_API_KEY=
+   ```
 
-### 验证记录（P1/P2）
+   粘贴 OpenCode Go 的 Key（`oc_sk_` 开头；可在 CC Switch「编辑 OpenCode Go」点“复制”，或 OpenCode 控制台获取）。`EMBEDDING_API_KEY` 留空即可（自动复用）。
+2. 重建容器使环境变量生效：
 
-- Python：`unittest` 共 **17 个测试全部通过**（`python -m unittest discover -s tests`）。
-- P1 真流式：用本地假 OpenAI 兼容服务验证 `/api/rag/chat`（真实回答、`degraded=false`、usage 日志）与 `/api/rag/chat/stream`（4 个 delta + done）均走真实网络路径。
-- P2 向量入库：本地启动 `docker compose up -d qdrant` 后运行 `python ingest.py`，first run `points_count=6`，重复运行仍为 6（幂等）。
-- 容器：`docker compose up -d --build python-ai` 成功，容器内 `/health` 返回 version 0.7.0 / `llm_enabled:false`；无 LLM 配置时 mock 非流式 `degraded=true, degraded_stage=llm`、流式 13 个 SSE data 事件（含 `[DONE]`）。
-- 后端：`./mvnw -B clean package` 重新构建成功（`RestTemplateConfig`/`RagStreamClient` 改动编译通过；JAR 仍为 0.6.0，下一步可统一提升版本号）。
-- `docker compose config -q` ✅。
+   ```bash
+   cd C:\Users\wzyls\Desktop\JavaLearn\milktea-planet
+   docker compose up -d python-ai
+   curl -s http://localhost:8000/health
+   # 应看到 "llm_enabled":true
+   ```
+3. 验证真模型：
+   - 用浏览器/接口调 AI 客服，回答正常且 `degraded=false`；
+   - 终端 `docker compose logs -f python-ai` 应看到 `[LLM] model=deepseek-v4.1-flash usage=...`。
+4. 配好 Key 后，真正入库 Embedding 向量（会覆盖当前伪向量）：
 
-### 🔜 下一步（按模块七）
+   ```bash
+   cd ai-service
+   .venv/Scripts/python.exe ingest.py
+   ```
 
-- P3（第 29 课）：BM25 混合检索 + RRF + 查询改写 + Rerank + 阈值拒答 + 上下文组装（并接进 `ai_service`，回退现有 `retrieve_context`）。
-- P4（第 30 课）：评估集 + 检索指标 + 离线生成冒烟 + CI 门禁。
-- P5–P8：安全护栏/Redis 会话、缓存/令牌桶/熔断、观测与成本、CI/CD 与上线清单。
+> ⚠️ **套餐边界**：OpenCode Go 文档写明它面向 OpenCode 及其他 coding agent 类流量，并有滥用监控与 5 小时/周/月额度（Go $10/月套餐）。用于学习项目/日常开发通常没问题；若将来做高并发线上客服，建议换正式按量 API（DeepSeek / 通义 / 硅基流动等），不要用编程订阅扛业务流量。
+> ⚠️ 不要把 `.env` 或 Key 提交 Git / 贴到聊天里；`.env` 已在 `.gitignore` 中。
 
-> 当前仅启动了 `milktea-qdrant` 和 `milktea-ai`（用于验证 P1/P2）；`java-backend/frontend/mysql/redis/rabbitmq` 需要时再 `docker compose up -d --build`。
-> 注意：目前向量检索尚未接入客服链路（P3 才接入）；`ingest.py` 本次用伪向量验证了流程，真实语义质量需配置 `EMBEDDING_*` 重新入库后再评估。
+## v0.7 AI 工程化升级完成情况（2026-12-19 实测）
+
+> 详细实录、OpenCode Go 接口实测、配置与差异见笔记附录：`../notes/08-附录/H-v0.7落地记录与OpenCodeGo配置.md`。
+
+| 阶段 | 已落地内容（文件） | 实测结果 |
+| :--- | :--- | :--- |
+| **P1 真模型 + 流式** | `llm_client.py`、`prompts.py`、`ai_service.py`（OpenCode Go OpenAI 兼容、`x-opencode-session`、User-Agent、关闭 `stream_options`、真 `stream=True`、降级 mock） | `/health` `llm_enabled=true`；真实非流式带 [1] 引用；SSE 首 delta ~2.3s |
+| **P2 真实向量入库** | `chunking.py`、`embeddings.py`（`qwen3-embedding-8b` 1024 维）、`vector_store.py`、`ingest.py`；Compose 新增 `qdrant` | 6 篇知识 → 6 chunk（真实向量，幂等）；相关题余弦 0.58~0.69，无关题 ≤0.36 |
+| **P3 混合检索/Rerank** | `bm25_index.py`（纯 Python BM25+jieba）、`fusion.py`（RRF）、`query_rewrite.py`（多轮改写）、`rerank.py`（可选）、`context_builder.py`、`retrieval.py` | 向量∥BM25→RRF→Top3；向量失败降级 BM25→旧关键词；Rerank 未配置自动跳过，失败保留 RRF |
+| **P4 评估** | `evaluation/dataset.jsonl`（15 条）、`metrics.py`、`evaluate_retrieval.py`、`evaluate_generation.py`、`reports/*.json` | 检索 Hit/Recall/MRR/NDCG@3 = **1.000**，拒答 100%；生成拒答准确率 **1.000**、有回答题引用率 100%、平均 5.14s |
+| **P5 护栏/多轮** | `guardrails.py`（注入检测/脱敏/输出清理/引用校验）、`session_store.py`（Redis 6 条/TTL30min，内存兜底）、Java/前端透传 `sessionId` | 多轮追问正确指代；注入请求返回 HTTP 400（经 Java 统一 Result） |
+| **P6 缓存/限流/容错** | `cache.py`（版本化精确缓存）、`rate_limit.py`（Redis Lua 令牌桶）、`KB_VERSION`；Java `AiResilienceService`（Resilience4j 熔断/重试/fallback，4xx 不重试） | 同问题缓存 **5.01s→0.05s**；停 Python 后 Java **2.39s** 返回 `degraded=true` 友好兜底，重启自动恢复 |
+| **P7 可观测** | `telemetry.py` + `GET /metrics`（请求/延迟/降级/缓存/护栏/Token/成本） | `/metrics` 可采集全部核心指标（完整 Prometheus/Grafana/Jaeger 栈尚未部署） |
+| **P8 交付** | Compose 7 服务全栈；`.github/workflows/ci.yml`（未在 GitHub 实跑）；Dockerfile Maven/PyPI 镜像与 BuildKit 缓存；32 个 Python 单测 | `docker compose up -d --build` 全栈健康；`unittest` 32/32 通过；后端 `mvnw package` / 前端 `npm run build` 通过 |
+
+### 当前运行与数据状态
+
+- 7 个容器：`milktea-mysql / redis / rabbitmq / qdrant / ai / java / frontend` 全 Up（mysql/redis/rabbitmq/ai healthy）。
+- OpenCode Go Key 在本地 `.env`（已 `.gitignore`，不要提交/打印）；`LLM_MODEL=deepseek-v4.1-flash`，`EMBEDDING_MODEL=qwen3-embedding-8b`。
+- 数据库为初始种子数据；Qdrant 已用真实 Embedding 入库 6 个 chunk（`milktea_kb_current`，1024 维）。
+
+### 仍未完成（后续可选）
+
+- 接入外部 Rerank 服务（OpenCode Go 未提供 rerank 模型；配置 `RERANK_URL` 即自动启用）。
+- Ragas / LLM-as-Judge 生成评估（目前是离线轻量脚本）；评估集从 15 条扩充到 50~100+ 并回流线上坏例。
+- 完整可观测栈：Compose 增加 Prometheus/Grafana/Jaeger、Java 自定义 Micrometer/OTel 指标、告警规则。
+- 👍/👎 反馈 API + `ai_feedback` 表 + 前端按钮；Qdrant Alias 蓝绿自动切换（当前靠 `KB_VERSION` + 重入库）；登录失败限流 / JWT 黑名单；HTTPS / K8s / 灰度。
+- 补充 Java 侧 4xx/熔断单测。

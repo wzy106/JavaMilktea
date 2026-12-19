@@ -61,12 +61,35 @@ class EmbeddingTest(unittest.IsolatedAsyncioTestCase):
         finally:
             await client.aclose()
 
+    def test_embedding_env_falls_back_to_llm_base_and_key(self):
+        import os
+        from unittest.mock import patch
+        env = {
+            "LLM_BASE_URL": "https://opencode.ai/inference/go/openai/v1",
+            "LLM_API_KEY": "oc_sk_test",
+            "EMBEDDING_BASE_URL": "",
+            "EMBEDDING_API_KEY": "",
+            "EMBEDDING_MODEL": "qwen3-embedding-8b",
+            "EMBEDDING_DIMENSION": "1024",
+            "EMBEDDING_SEND_DIMENSIONS": "true",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            cfg = EmbeddingConfig.from_env()
+        self.assertEqual(cfg.base_url, "https://opencode.ai/inference/go/openai/v1")
+        self.assertEqual(cfg.api_key, "oc_sk_test")
+        self.assertEqual(cfg.model, "qwen3-embedding-8b")
+        self.assertEqual(cfg.dimension, 1024)
+        self.assertTrue(cfg.send_dimensions)
+
     async def test_real_embedding_request_and_response_order(self):
         calls = {"n": 0}
 
         def handler(request: httpx.Request) -> httpx.Response:
             calls["n"] += 1
             self.assertEqual(request.url.path, "/v1/embeddings")
+            body = __import__("json").loads(request.content)
+            self.assertEqual(body["dimensions"], 2)
+            self.assertEqual(body["encoding_format"], "float")
             # 故意乱序返回，客户端应按 index 排序
             return httpx.Response(200, json={
                 "data": [
@@ -77,7 +100,7 @@ class EmbeddingTest(unittest.IsolatedAsyncioTestCase):
 
         http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         cfg = EmbeddingConfig(base_url="http://emb.test/v1", api_key="k", model="m",
-                              dimension=2, batch_size=8)
+                              dimension=2, batch_size=8, send_dimensions=True)
         client = EmbeddingClient(cfg, http_client=http)
         try:
             vectors = await client.embed(["first", "second"])

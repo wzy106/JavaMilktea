@@ -4,10 +4,12 @@ WORKDIR /build
 
 COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
-RUN chmod +x mvnw && sed -i 's/\r$//' mvnw && ./mvnw dependency:go-offline -B
+# BuildKit 缓存 ~/.m2：重复构建/失败重试不再重新下载依赖；docker-settings.xml 使用国内 Maven 镜像
+RUN --mount=type=cache,target=/root/.m2 chmod +x mvnw && sed -i 's/\r$//' mvnw \
+    && ./mvnw -s .mvn/docker-settings.xml -B dependency:go-offline
 
 COPY src ./src
-RUN ./mvnw clean package -DskipTests -B
+RUN --mount=type=cache,target=/root/.m2 ./mvnw -s .mvn/docker-settings.xml clean package -DskipTests -B
 
 # ---------- 阶段 2：JRE 运行 ----------
 FROM eclipse-temurin:21-jre-alpine

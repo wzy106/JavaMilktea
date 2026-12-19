@@ -34,12 +34,21 @@ class AiServiceApiTest(unittest.TestCase):
         # 强制 mock 模式（不配置真实 LLM），并重置全局单例，避免测试间相互影响
         self.env_patch = patch.dict(os.environ, {}, clear=False)
         self.env_patch.start()
-        for key in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"):
+        for key in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL",
+                    "EMBEDDING_BASE_URL", "EMBEDDING_API_KEY"):
             os.environ.pop(key, None)
+        os.environ["AI_SESSION_REDIS_ENABLED"] = "false"
+        os.environ["AI_CACHE_REDIS_ENABLED"] = "false"
+        os.environ["AI_REDIS_ENABLED"] = "false"
+        os.environ["AI_RATE_LIMIT_ENABLED"] = "false"
         llm_client._llm_client = None
+        import ai_service
+        ai_service._runtime = None
 
     def tearDown(self):
         llm_client._llm_client = None
+        import ai_service
+        ai_service._runtime = None
         self.env_patch.stop()
 
     def test_health_and_mock_chat(self):

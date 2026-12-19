@@ -1,0 +1,73 @@
+name: milktea-planet-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: milktea-planet/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: milktea-planet/backend/pom.xml
+      - name: Build & test backend
+        run: |
+          chmod +x mvnw
+          ./mvnw -B verify
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: milktea-planet/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: milktea-planet/frontend/package-lock.json
+      - name: Install & build frontend
+        run: |
+          npm ci
+          npm run build
+
+  ai-service:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: milktea-planet/ai-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: milktea-planet/ai-service/requirements.txt
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Compile & unit tests (mock, no external keys)
+        env:
+          AI_SESSION_REDIS_ENABLED: 'false'
+          AI_CACHE_REDIS_ENABLED: 'false'
+          AI_REDIS_ENABLED: 'false'
+          AI_RATE_LIMIT_ENABLED: 'false'
+        run: |
+          python -m compileall -q ai_service.py llm_client.py prompts.py chunking.py embeddings.py vector_store.py ingest.py retrieval.py bm25_index.py fusion.py rerank.py query_rewrite.py context_builder.py guardrails.py session_store.py cache.py rate_limit.py telemetry.py evaluation
+          python -m unittest discover -s tests -v
+
+  compose-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.yml
+        run: docker compose -f milktea-planet/docker-compose.yml config -q

@@ -2,3 +2,7 @@ fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 pydantic>=2.9.0
 httpx>=0.27.0
+# P3 混合检索（BM25 中文分词）+ P5 会话/限流 Redis + P7 指标
+jieba>=0.42.1
+redis>=5.0.0
+prometheus-client>=0.20.0

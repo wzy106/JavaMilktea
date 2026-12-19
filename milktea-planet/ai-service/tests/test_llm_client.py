@@ -123,6 +123,59 @@ class LLMClientTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(got, ["half"])
         self.assertEqual(calls["n"], 1, "已输出部分内容后不应重试")
 
+
+    async def test_opencode_go_session_header_and_no_stream_options(self):
+        seen = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["user_agent"] = request.headers.get("user-agent")
+            seen["session"] = request.headers.get("x-opencode-session")
+            body = json.loads(request.content)
+            seen["stream"] = body.get("stream")
+            if body.get("stream"):
+                return httpx.Response(
+                    200, headers={"content-type": "text/event-stream"},
+                    content=b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n')
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+        config = LLMConfig(
+            base_url="https://opencode.ai/inference/go/openai/v1", api_key="oc_sk_test",
+            model="deepseek-v4.1-flash", user_agent="milktea-planet-ai/0.7.0",
+            session_header="x-opencode-session", stream_include_usage=False,
+        )
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        client = LLMClient(config, http_client=http)
+        try:
+            await client.chat([{"role": "user", "content": "ping"}], session_id="milktea-planet-1-default")
+            self.assertEqual(seen["user_agent"], "milktea-planet-ai/0.7.0")
+            self.assertEqual(seen["session"], "milktea-planet-1-default")
+
+            chunks = [c async for c in client.stream_chat([{"role": "user", "content": "ping"}],
+                                                          session_id="milktea-planet-1-default")]
+            self.assertEqual("".join(chunks), "ok")
+            self.assertTrue(seen["stream"])
+        finally:
+            await client.aclose()
+            await http.aclose()
+
+    async def test_stream_options_omitted_when_disabled(self):
+        captured = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.update(json.loads(request.content))
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  content=b'data: {"choices":[{"delta":{"content":"x"}}]}\n\ndata: [DONE]\n\n')
+
+        config = LLMConfig(base_url="http://llm.test/v1", api_key="k", model="m", stream_include_usage=False)
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        client = LLMClient(config, http_client=http)
+        try:
+            _ = [c async for c in client.stream_chat([{"role": "user", "content": "hi"}])]
+            self.assertNotIn("stream_options", captured)
+        finally:
+            await client.aclose()
+            await http.aclose()
+
     async def test_disabled_config_raises(self):
         config = LLMConfig(base_url="", api_key="", model="x")
         http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500)))

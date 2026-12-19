@@ -16,7 +16,9 @@
 
 > **前置**：完成模块一～五（尤其第 23、25、26 课）。模块六是方向地图，本模块把地图上的每一项变成**可落地代码与验收标准**。
 >
-> **说明**：当前 `milktea-planet` 项目代码停留在 v0.6 骨架（AI 默认为 mock / 关键词检索）；本模块是 v0.7 的完整实现指南，建议学完一课、在项目里完成对应的一个小任务，再进入下一课。
+> **说明**：本模块是 v0.7 的完整实现指南，建议学完一课、在项目里完成对应的一个小任务，再进入下一课。
+>
+> **✅ 落地状态（2026-12-19）**：`milktea-planet` 已按本模块落地 **v0.7.0 核心（P1–P7）**：真实 LLM 流式（OpenCode Go）、Qdrant + qwen3-embedding-8b 入库、混合检索（BM25 + 向量 + RRF）与多轮改写、可选 Rerank（未配置自动跳过）、评估脚本与门禁、Prompt/护栏/Redis 会话、版本化缓存/令牌桶限流/Resilience4j 降级、Python `/metrics`。实测 32 个单测通过、检索评估 Hit/Recall/MRR/NDCG@3 均 1.0、生成评估拒答准确率 1.0、全栈经 Nginx+Java 联调通过。**完整实测数据、与教学版的差异和待办项见：[附录 H：v0.7 落地记录与 OpenCode Go 接入实测](../08-附录/H-v0.7落地记录与OpenCodeGo配置.md)。** 未完成项：Ragas、自动蓝绿 Alias、完整 Prometheus/Grafana/Jaeger 栈、反馈 API/UI、外部 Rerank 服务等。
 
 ---
 

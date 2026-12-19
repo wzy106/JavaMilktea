@@ -69,3 +69,26 @@ logging:
     root: INFO
     com.milktea.planet: INFO
     com.milktea.planet.mapper: DEBUG
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      aiService:
+        slidingWindowType: COUNT_BASED
+        slidingWindowSize: 20
+        failureRateThreshold: 50
+        slowCallDurationThreshold: 30s     # 真实模型单次可达十几秒，阈值放宽避免误判慢调用
+        slowCallRateThreshold: 80
+        waitDurationInOpenState: 15s
+        permittedNumberOfCallsInHalfOpenState: 3
+        ignoreExceptions:
+          - com.milktea.planet.exception.BusinessException   # 4xx 业务/校验错误不算下游故障
+  retry:
+    instances:
+      aiService:
+        maxAttempts: 2
+        waitDuration: 300ms
+        retryExceptions:
+          - com.milktea.planet.client.AiServiceUnavailableException
+        ignoreExceptions:
+          - com.milktea.planet.exception.BusinessException

@@ -15,6 +15,7 @@ import asyncio
 import json
 import os
 import random
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
 
@@ -41,6 +42,11 @@ class LLMConfig:
     max_tokens: int = 800
     timeout_seconds: float = 30.0
     max_retries: int = 2
+    user_agent: str = "milktea-planet-ai/0.7.0"
+    # 例如 OpenCode Go 要求：x-opencode-session（每个对话稳定的会话 ID）；其他网关留空则不发送
+    session_header: str = ""
+    # 部分网关不接受 stream_options；OpenCode Go 可设为 false
+    stream_include_usage: bool = True
 
     @classmethod
     def from_env(cls) -> "LLMConfig":
@@ -52,6 +58,9 @@ class LLMConfig:
             max_tokens=int(os.getenv("LLM_MAX_TOKENS", "800")),
             timeout_seconds=float(os.getenv("LLM_TIMEOUT_SECONDS", "30")),
             max_retries=int(os.getenv("LLM_MAX_RETRIES", "2")),
+            user_agent=os.getenv("LLM_USER_AGENT", "milktea-planet-ai/0.7.0").strip() or "milktea-planet-ai/0.7.0",
+            session_header=os.getenv("LLM_SESSION_HEADER", "").strip(),
+            stream_include_usage=os.getenv("LLM_STREAM_INCLUDE_USAGE", "true").strip().lower() in ("1", "true", "yes", "on"),
         )
 
     @property
@@ -81,6 +90,7 @@ class LLMClient:
                  http_client: httpx.AsyncClient | None = None):
         self.config = config or LLMConfig.from_env()
         self._owns_client = http_client is None
+        self._default_session_id = f"milktea-{uuid.uuid4().hex}"
         self._client = http_client or httpx.AsyncClient(
             timeout=httpx.Timeout(self.config.timeout_seconds, connect=3.0, pool=5.0),
             limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
@@ -91,11 +101,16 @@ class LLMClient:
             await self._client.aclose()
 
     # ---------------- 内部工具 ----------------
-    def _headers(self) -> dict[str, str]:
-        return {
+    def _headers(self, session_id: str | None = None) -> dict[str, str]:
+        headers = {
             "Authorization": f"Bearer {self.config.api_key}",
             "Content-Type": "application/json",
+            "User-Agent": self.config.user_agent,
         }
+        if self.config.session_header:
+            # 每个对话保持稳定；调用方传入（如 会员ID + 会话ID），未传时用客户端级默认值
+            headers[self.config.session_header] = session_id or self._default_session_id
+        return headers
 
     def _request_body(self, messages: list[dict], *, stream: bool) -> dict[str, Any]:
         body: dict[str, Any] = {
@@ -105,7 +120,7 @@ class LLMClient:
             "max_tokens": self.config.max_tokens,
             "stream": stream,
         }
-        if stream:
+        if stream and self.config.stream_include_usage:
             # 部分平台支持在最后一个 chunk 返回 usage；不支持会被忽略
             body["stream_options"] = {"include_usage": True}
         return body
@@ -141,7 +156,7 @@ class LLMClient:
         return min(4.0, 0.5 * (2 ** attempt)) + random.uniform(0, 0.3)
 
     # ---------------- 非流式 ----------------
-    async def chat(self, messages: list[dict]) -> LLMResult:
+    async def chat(self, messages: list[dict], *, session_id: str | None = None) -> LLMResult:
         if not self.config.enabled:
             raise LLMError("LLM 未配置（LLM_BASE_URL / LLM_API_KEY 为空）", retryable=False)
 
@@ -152,7 +167,7 @@ class LLMClient:
             try:
                 resp = await self._client.post(
                     url,
-                    headers=self._headers(),
+                    headers=self._headers(session_id),
                     json=self._request_body(messages, stream=False),
                 )
                 if resp.status_code != 200:
@@ -190,13 +205,13 @@ class LLMClient:
         raise last_error or LLMError("LLM 调用失败")
 
     # ---------------- 流式 ----------------
-    async def stream_chat(self, messages: list[dict]) -> AsyncIterator[str]:
+    async def stream_chat(self, messages: list[dict], *, session_id: str | None = None) -> AsyncIterator[str]:
         """逐块 yield 文本增量。异常：LLMError；取消：asyncio.CancelledError 向上传播。"""
         if not self.config.enabled:
             raise LLMError("LLM 未配置", retryable=False)
 
         url = f"{self.config.base_url}/chat/completions"
-        headers = self._headers()
+        headers = self._headers(session_id)
         body = self._request_body(messages, stream=True)
 
         for attempt in range(self.config.max_retries + 1):

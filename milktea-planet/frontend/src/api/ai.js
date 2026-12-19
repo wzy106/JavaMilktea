@@ -13,13 +13,13 @@ export const askAi = (data) => http.post('/ai/chat', data)
  * @param {(payload: object|null, aborted: boolean) => void} [options.onDone]
  * @param {(error: Error) => void} [options.onError]
  */
-export async function askAiStream({ question, signal, onDelta, onDone, onError }) {
+export async function askAiStream({ question, sessionId, signal, onDelta, onDone, onError }) {
   const base = import.meta.env.VITE_API_BASE_URL || '/api'
   const token = getToken()
 
   try {
     const resp = await fetch(
-      `${base}/ai/chat/stream?question=${encodeURIComponent(question)}`,
+      `${base}/ai/chat/stream?question=${encodeURIComponent(question)}${sessionId ? `&session_id=${encodeURIComponent(sessionId)}` : ''}`,
       {
         method: 'GET',
         headers: {

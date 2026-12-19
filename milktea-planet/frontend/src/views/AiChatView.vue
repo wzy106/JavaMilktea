@@ -21,6 +21,19 @@ const messages = ref([
 let controller = null
 let nextId = 2
 
+// P5：每个标签页一个会话 ID（刷新保留，关闭标签页/新标签页为新的会话）
+function getSessionId() {
+  const key = 'milktea_ai_session_id'
+  let sid = sessionStorage.getItem(key)
+  if (!sid) {
+    sid = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`)
+      .replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
+    sessionStorage.setItem(key, sid)
+  }
+  return sid
+}
+const sessionId = getSessionId()
+
 function scrollToBottom() {
   nextTick(() => {
     if (chatBoxRef.value) chatBoxRef.value.scrollTop = chatBoxRef.value.scrollHeight
@@ -55,6 +68,7 @@ async function send() {
   controller = new AbortController()
   await askAiStream({
     question: q,
+    sessionId,
     signal: controller.signal,
     onDelta: (chunk) => {
       aiMsg.content += chunk

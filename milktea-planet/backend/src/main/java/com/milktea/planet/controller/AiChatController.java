@@ -1,6 +1,5 @@
 package com.milktea.planet.controller;
 
-import com.milktea.planet.client.AiServiceClient;
 import com.milktea.planet.client.RagStreamClient;
 import com.milktea.planet.common.Result;
 import com.milktea.planet.dto.AiChatRequest;
@@ -8,6 +7,7 @@ import com.milktea.planet.dto.AiChatResponse;
 import com.milktea.planet.entity.ChatHistory;
 import com.milktea.planet.exception.BusinessException;
 import com.milktea.planet.mapper.ChatHistoryMapper;
+import com.milktea.planet.service.AiResilienceService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
@@ -34,18 +34,18 @@ public class AiChatController {
     private static final Logger log = LoggerFactory.getLogger(AiChatController.class);
     private static final int RATE_LIMIT_PER_MINUTE = 10;
 
-    private final AiServiceClient aiServiceClient;
+    private final AiResilienceService aiResilienceService;
     private final RagStreamClient ragStreamClient;
     private final StringRedisTemplate redis;
     private final ChatHistoryMapper chatHistoryMapper;
     private final ThreadPoolTaskExecutor streamingExecutor;
 
-    public AiChatController(AiServiceClient aiServiceClient,
+    public AiChatController(AiResilienceService aiResilienceService,
                             RagStreamClient ragStreamClient,
                             StringRedisTemplate redis,
                             ChatHistoryMapper chatHistoryMapper,
                             @Qualifier("streamingExecutor") ThreadPoolTaskExecutor streamingExecutor) {
-        this.aiServiceClient = aiServiceClient;
+        this.aiResilienceService = aiResilienceService;
         this.ragStreamClient = ragStreamClient;
         this.redis = redis;
         this.chatHistoryMapper = chatHistoryMapper;
@@ -57,7 +57,7 @@ public class AiChatController {
                                        @AuthenticationPrincipal Long memberId) {
         checkRateLimit(memberId);
         long start = System.currentTimeMillis();
-        AiChatResponse resp = aiServiceClient.chat(memberId, request.question().trim());
+        AiChatResponse resp = aiResilienceService.chat(memberId, request.question().trim(), request.sessionId());
         long cost = System.currentTimeMillis() - start;
         saveHistory(memberId, request.question().trim(), resp, cost);
         return Result.success(resp);
@@ -65,6 +65,7 @@ public class AiChatController {
 
     @GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamChat(@RequestParam String question,
+                                 @RequestParam(required = false) String sessionId,
                                  @AuthenticationPrincipal Long memberId,
                                  HttpServletResponse response) {
         if (question == null || question.isBlank() || question.length() > 500) {
@@ -73,7 +74,7 @@ public class AiChatController {
         checkRateLimit(memberId);
         response.setHeader("X-Accel-Buffering", "no");
         SseEmitter emitter = new SseEmitter(60_000L);
-        streamingExecutor.execute(() -> ragStreamClient.streamChat(memberId, question.trim(), emitter));
+        streamingExecutor.execute(() -> ragStreamClient.streamChat(memberId, question.trim(), sessionId, emitter));
         return emitter;
     }
 

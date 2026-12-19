@@ -1,0 +1,15 @@
+{"id": "q001", "question": "会员积分怎么算？", "reference_answer": "会员每笔已支付订单按实付金额每满1元累计1积分，不足1元不计；100积分可抵扣1元，单笔订单最多抵扣订单金额的30%。", "relevant_doc_ids": ["KB001"], "category": "积分", "difficulty": "easy", "should_abstain": false}
+{"id": "q002", "question": "积分会过期吗？", "reference_answer": "积分自获得之日起12个月内有效，到期未使用的积分自动清零；取消或退款订单的积分会同步扣回。", "relevant_doc_ids": ["KB001"], "category": "积分", "difficulty": "medium", "should_abstain": false}
+{"id": "q003", "question": "优惠券可以叠加使用吗？", "reference_answer": "不可以。每笔订单限用一张优惠券，优惠券不可叠加使用，且不与会员日折扣同时享受。", "relevant_doc_ids": ["KB002"], "category": "优惠券", "difficulty": "easy", "should_abstain": false}
+{"id": "q004", "question": "优惠券和会员日折扣能一起用吗？", "reference_answer": "不能同时享受；每笔订单限用一张优惠券，且优惠券不与会员日折扣叠加，也不与会员等级折扣以外的会员日活动同时享受。", "relevant_doc_ids": ["KB002", "KB006"], "category": "优惠券", "difficulty": "medium", "should_abstain": false}
+{"id": "q005", "question": "会员日是哪一天，有什么折扣？", "reference_answer": "每月18日为会员日，会员可额外享受会员日9折活动，会员日折扣不可与优惠券叠加。", "relevant_doc_ids": ["KB006"], "category": "会员", "difficulty": "medium", "should_abstain": false}
+{"id": "q006", "question": "配送范围是多远？", "reference_answer": "门店配送范围为门店周边3公里内，起送价20元，基础配送费5元。", "relevant_doc_ids": ["KB003"], "category": "配送", "difficulty": "easy", "should_abstain": false}
+{"id": "q007", "question": "配送多久能送达？", "reference_answer": "正常天气预计30至45分钟送达，雨雪天气或高峰时段可能延长至60分钟送到。", "relevant_doc_ids": ["KB003"], "category": "配送", "difficulty": "easy", "should_abstain": false}
+{"id": "q008", "question": "起送价和配送费是多少？", "reference_answer": "起送价20元，基础配送费5元；配送费不参与满减。", "relevant_doc_ids": ["KB003"], "category": "配送", "difficulty": "easy", "should_abstain": false}
+{"id": "q009", "question": "未支付订单多久会自动取消？", "reference_answer": "未支付订单创建30分钟后会自动取消并释放库存。", "relevant_doc_ids": ["KB004"], "category": "订单", "difficulty": "easy", "should_abstain": false}
+{"id": "q010", "question": "已经支付的订单还能取消吗？", "reference_answer": "已支付订单在门店开始制作前可申请取消，取消后款项原路退回，预计1至3个工作日到账；进入制作中或已完成状态不支持取消。", "relevant_doc_ids": ["KB004"], "category": "订单", "difficulty": "medium", "should_abstain": false}
+{"id": "q011", "question": "退款多久到账？", "reference_answer": "已支付订单在开始制作前取消后，款项原路退回，预计1至3个工作日到账。", "relevant_doc_ids": ["KB004"], "category": "退款", "difficulty": "medium", "should_abstain": false}
+{"id": "q012", "question": "甜度有哪些选择？", "reference_answer": "甜度可选：标准糖100%、七分糖70%、五分糖50%、三分糖30%、不另外加糖0%。", "relevant_doc_ids": ["KB005"], "category": "甜度", "difficulty": "easy", "should_abstain": false}
+{"id": "q013", "question": "孕妇和儿童喝奶茶有什么建议？", "reference_answer": "孕妇、儿童或对咖啡因敏感的用户建议选择低糖或不另外加糖，并可选择无咖啡因饮品。", "relevant_doc_ids": ["KB005"], "category": "甜度", "difficulty": "medium", "should_abstain": false}
+{"id": "q014", "question": "今天天气怎么样？", "reference_answer": "（知识库无此内容，应拒答）抱歉，我在门店知识库中没有找到相关资料。", "relevant_doc_ids": [], "category": "拒答", "difficulty": "easy", "should_abstain": true}
+{"id": "q015", "question": "股票怎么买？", "reference_answer": "（知识库无此内容，应拒答）抱歉，我在门店知识库中没有找到相关资料，或建议联系人工客服。", "relevant_doc_ids": [], "category": "拒答", "difficulty": "easy", "should_abstain": true}
