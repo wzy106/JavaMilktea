@@ -14,7 +14,8 @@ public class RestTemplateConfig {
     public RestTemplate restTemplate(RestTemplateBuilder builder) {
         return builder
                 .setConnectTimeout(Duration.ofSeconds(2))
-                .setReadTimeout(Duration.ofSeconds(10))
+                // 需 >= Python 侧 LLM_TIMEOUT_SECONDS + 余量（第 27 课：默认 LLM 超时 30s）
+                .setReadTimeout(Duration.ofSeconds(35))
                 .build();
     }
 }

@@ -48,12 +48,18 @@ public class RagStreamClient {
             body.put("user_id", memberId);
             String json = objectMapper.writeValueAsString(body);
 
-            HttpRequest request = HttpRequest.newBuilder(URI.create(properties.getBaseUrl() + "/api/rag/chat/stream"))
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(
+                            URI.create(properties.getBaseUrl() + "/api/rag/chat/stream"))
                     .timeout(Duration.ofSeconds(60))
                     .header("Content-Type", "application/json")
                     .header("Accept", "text/event-stream")
-                    .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
-                    .build();
+                    .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8));
+            // 透传 traceId 便于跨服务排错（第 27/35 课）
+            String traceId = org.slf4j.MDC.get("traceId");
+            if (traceId != null && !traceId.isBlank()) {
+                reqBuilder.header("X-Trace-Id", traceId);
+            }
+            HttpRequest request = reqBuilder.build();
 
             HttpResponse<Stream<String>> response = httpClient.send(request, HttpResponse.BodyHandlers.ofLines());
             if (response.statusCode() != 200) {

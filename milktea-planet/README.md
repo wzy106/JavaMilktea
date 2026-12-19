@@ -1,6 +1,6 @@
 # 🧋 奶茶星球 MilkTea Planet
 
-> 按 `notes/` 分层笔记搭建的「智能点单 + AI 客服」全栈项目骨架（v0.6）。
+> 按 `notes/` 分层笔记搭建的「智能点单 + AI 客服」全栈项目骨架（v0.6，AI 服务已开始按模块七升级到 v0.7：P1 真模型流式 + P2 向量入库已完成，见文末进度）。
 >
 > 👋 **第一次看这个项目？** 先看 [新手上路指南](../notes/00-新手上路指南.md) —— 从「跑起来玩一遍 → 架构地图 → 三条请求链路 → 选学习路线」带你入门。
 
@@ -172,3 +172,48 @@ milktea-planet/
 
 > 联调完成后已重新导入 `sql/init.sql` 并清空 Redis，数据库恢复到初始干净状态（饮品库存 100/80/60，仅保留 2 个种子账号）。
 > 停止项目：`docker compose down`；连数据卷一起清空：`docker compose down -v`。
+
+## v0.7 AI 工程化升级进度（按笔记模块七）
+
+> 2026-12-19 开始按 `notes/07-模块七-AI工程化实战/` 升级；目前完成 **P1 + P2**，其余阶段待继续。
+
+### ✅ P1：接入真实大模型与流式输出（第 27 课）
+
+- 新增 `ai-service/llm_client.py`：`LLMClient` 封装 OpenAI 兼容 `/chat/completions`；全局连接池、连接 3s / 总超时可配、只对 429/5xx/网络超时退避重试（抖动）、400/401/404 不重试、流式已输出部分后不重放；返回 usage。
+- 新增 `ai-service/prompts.py`：版本化 `PROMPT_VERSION=2026-12-19-v1`，指令/资料分离（`<reference>` / `<question>`），防注入系统规则，统一 `REFUSAL_TEXT`。
+- `ai-service/ai_service.py`：
+  - v0.7.0；FastAPI `lifespan` 管理 `LLMClient` 单例的创建与关闭；
+  - `/api/rag/chat` 非流式调用真实模型，失败/未配置自动降级 mock 模板；
+  - `/api/rag/chat/stream` 使用真实 `stream=True` 逐 delta 推送；保留 `delta/done/error + [DONE]` 契约；
+  - `ChatResponse` 与 `done` 事件新增 `degraded_stage`、`prompt_version`；`/health` 返回 `llm_enabled`；
+  - **未配置 `LLM_*` 时 `degraded=true`**（明确告知当前是 mock 回答，而不是假装真模型）。
+- 配置：`.env.example` 增加 `LLM_TEMPERATURE/MAX_TOKENS/TIMEOUT_SECONDS/MAX_RETRIES`；`docker-compose.yml` 为 `python-ai` 注入这些变量。
+- Java 网关：`RestTemplateConfig` 读超时 10s → 35s（与 LLM 30s 超时匹配）；`RagStreamClient` 透传 `X-Trace-Id`。
+- 测试：`ai-service/tests/test_llm_client.py`（成功/429 重试/400 不重试/流式解析/流出中途失败不重试/未配置报错）、`test_prompts_and_api.py`（Prompt 隔离与 mock API）。
+
+### ✅ P2：Embedding、分块与向量数据库（第 28 课）
+
+- 新增 `ai-service/chunking.py`：结构感知 Markdown 切块 + 标点感知切分 + `content_version` + 确定性 `chunk_id`（uuid5，重跑幂等）。
+- 新增 `ai-service/embeddings.py`：OpenAI 兼容 `/embeddings` 批量客户端（按 index 排序、重试、超时）；未配置时使用确定性伪向量（仅验证流程，带明确警告）。
+- 新增 `ai-service/vector_store.py`：Qdrant HTTP 封装（集合维度校验/创建、payload 索引、批量 upsert、按 doc_id 删除、带 visibility 过滤的向量检索、count、health）。
+- 新增 `ai-service/ingest.py`：知识入库 CLI（dry-run / 实际入库），6 篇门店知识 → 6 个 chunk（当前文档均 <450 字），先删旧块再 upsert，重跑保持 `points_count=6`。
+- `docker-compose.yml`：新增 `qdrant` 服务（`qdrant/qdrant:v1.12.4`，6333/6334）与 `qdrant-data` 卷；`python-ai` 注入 `EMBEDDING_*`、`QDRANT_URL=http://qdrant:6333`。
+- 测试：`ai-service/tests/test_chunking_and_embeddings.py`（分块/确定性 ID/伪向量归一化/真实 Embedding 响应排序）。
+
+### 验证记录（P1/P2）
+
+- Python：`unittest` 共 **17 个测试全部通过**（`python -m unittest discover -s tests`）。
+- P1 真流式：用本地假 OpenAI 兼容服务验证 `/api/rag/chat`（真实回答、`degraded=false`、usage 日志）与 `/api/rag/chat/stream`（4 个 delta + done）均走真实网络路径。
+- P2 向量入库：本地启动 `docker compose up -d qdrant` 后运行 `python ingest.py`，first run `points_count=6`，重复运行仍为 6（幂等）。
+- 容器：`docker compose up -d --build python-ai` 成功，容器内 `/health` 返回 version 0.7.0 / `llm_enabled:false`；无 LLM 配置时 mock 非流式 `degraded=true, degraded_stage=llm`、流式 13 个 SSE data 事件（含 `[DONE]`）。
+- 后端：`./mvnw -B clean package` 重新构建成功（`RestTemplateConfig`/`RagStreamClient` 改动编译通过；JAR 仍为 0.6.0，下一步可统一提升版本号）。
+- `docker compose config -q` ✅。
+
+### 🔜 下一步（按模块七）
+
+- P3（第 29 课）：BM25 混合检索 + RRF + 查询改写 + Rerank + 阈值拒答 + 上下文组装（并接进 `ai_service`，回退现有 `retrieve_context`）。
+- P4（第 30 课）：评估集 + 检索指标 + 离线生成冒烟 + CI 门禁。
+- P5–P8：安全护栏/Redis 会话、缓存/令牌桶/熔断、观测与成本、CI/CD 与上线清单。
+
+> 当前仅启动了 `milktea-qdrant` 和 `milktea-ai`（用于验证 P1/P2）；`java-backend/frontend/mysql/redis/rabbitmq` 需要时再 `docker compose up -d --build`。
+> 注意：目前向量检索尚未接入客服链路（P3 才接入）；`ingest.py` 本次用伪向量验证了流程，真实语义质量需配置 `EMBEDDING_*` 重新入库后再评估。

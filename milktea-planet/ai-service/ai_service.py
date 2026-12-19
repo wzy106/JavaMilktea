@@ -1,27 +1,36 @@
 """
-奶茶星球 AI 服务（FastAPI）
+奶茶星球 AI 服务（FastAPI，v0.7 P1）
 - POST /api/ai/recommend         AI 饮品推荐（规则/关键词 mock，可替换为 LLM）
-- POST /api/rag/chat             RAG 智能客服（非流式）
-- POST /api/rag/chat/stream      RAG 智能客服（SSE 流式源）
+- POST /api/rag/chat             RAG 智能客服（非流式，真实 LLM + 失败降级 mock）
+- POST /api/rag/chat/stream      RAG 智能客服（SSE 真流式：LLM stream=True）
 - GET  /health                   健康检查
 
-未配置 LLM_BASE_URL / LLM_API_KEY 时使用确定性模板回答，零外部依赖可运行。
+未配置 LLM_BASE_URL / LLM_API_KEY 时使用确定性模板回答（degraded=true），零外部依赖可运行。
 """
 
 import asyncio
 import json
-import os
 import re
+from contextlib import asynccontextmanager
 from typing import Optional
 
-import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from knowledge_base import retrieve_context
+from llm_client import LLMClient, LLMConfig, LLMError, close_llm_client, get_llm_client
+from prompts import PROMPT_VERSION, REFUSAL_TEXT, build_messages
 
-app = FastAPI(title="MilkTea Planet AI Service", version="0.6.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    get_llm_client()          # 启动时初始化客户端（读取配置；首次请求才真正调用网络）
+    yield
+    await close_llm_client()  # 关闭连接池
+
+
+app = FastAPI(title="MilkTea Planet AI Service", version="0.7.0", lifespan=lifespan)
 
 # ==================== 模拟菜单（推荐用） ====================
 MENU = [
@@ -77,7 +86,12 @@ def recommend_by_rules(req: RecommendRequest) -> list[RecommendItem]:
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "milktea-ai", "version": "0.6.0"}
+    return {
+        "status": "ok",
+        "service": "milktea-ai",
+        "version": "0.7.0",
+        "llm_enabled": LLMConfig.from_env().enabled,
+    }
 
 
 @app.post("/api/ai/recommend", response_model=RecommendResponse)
@@ -113,64 +127,46 @@ class ChatResponse(BaseModel):
     sources: list[Source] = []
     hit: bool = True
     degraded: bool = False
+    degraded_stage: Optional[str] = None
+    prompt_version: str = PROMPT_VERSION
 
 
-SYSTEM_ROLE = (
-    "你是「奶茶星球」的官方智能客服助手。你的回答必须严格依据【参考资料】，"
-    "不得编造资料中没有的信息。如果参考资料无法回答用户问题，请明确说明"
-    "“抱歉，我在门店知识库中没有找到相关内容”，并建议用户联系人工客服。"
-    "回答要简洁、友好、用中文，金额单位用元。"
-)
-
-
-def build_prompt(question: str, contexts: list[dict]) -> str:
-    context_text = "\n\n".join(
-        f"[资料{i + 1}] 标题：{doc['title']}\n内容：{doc['content']}"
-        for i, doc in enumerate(contexts)
-    )
-    return f"""【参考资料】
-{context_text}
-
-【用户问题】
-{question}
-
-【回答要求】
-1. 只依据上面的参考资料回答，不要使用资料之外的知识。
-2. 如果资料不足以回答，直接说明没有找到相关内容，不要猜测。
-3. 回答中可标注来源标题，例如（来源：会员积分规则）。"""
-
-
-async def generate_answer(question: str, contexts: list[dict]) -> str:
-    """配置了 LLM_BASE_URL + LLM_API_KEY 时调用 OpenAI 兼容接口；否则使用确定性模板 mock。"""
-    base_url = os.getenv("LLM_BASE_URL", "").strip()
-    api_key = os.getenv("LLM_API_KEY", "").strip()
-    model = os.getenv("LLM_MODEL", "deepseek-chat")
-
-    if base_url and api_key:
-        prompt = build_prompt(question, contexts)
-        async with httpx.AsyncClient(timeout=25) as client:
-            resp = await client.post(
-                f"{base_url.rstrip('/')}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={
-                    "model": model,
-                    "temperature": 0.2,
-                    "messages": [
-                        {"role": "system", "content": SYSTEM_ROLE},
-                        {"role": "user", "content": prompt},
-                    ],
-                },
-            )
-            resp.raise_for_status()
-            return resp.json()["choices"][0]["message"]["content"].strip()
-
-    # mock 模式：从每篇资料中取最相关的前两句作答，并附来源
+def _mock_answer(contexts: list[dict]) -> str:
+    """未配置 LLM 或 LLM 失败时的确定性降级回答（保留检索到的门店规则）。"""
     parts = []
     for doc in contexts:
         sentences = [s for s in re.split(r"(?<=[。；])", doc["content"]) if s.strip()]
         parts.append(f"{doc['title']}：{''.join(sentences[:2])}")
-    answer = "\n".join(f"- {p}" for p in parts)
-    return f"根据门店知识库，为您解答如下：\n{answer}\n（如需进一步帮助，请联系人工客服）"
+    return "根据门店知识库，为您解答如下：\n" + "\n".join(f"- {p}" for p in parts) + "\n（如需进一步帮助，请联系人工客服）"
+
+
+async def generate_answer(question: str, contexts: list[dict]) -> tuple[str, bool, Optional[str]]:
+    """
+    非流式回答：返回 (answer, degraded, degraded_stage)。
+    优先真实 LLM；未配置或调用失败自动降级为模板拼接资料。
+    """
+    client = get_llm_client()
+    if client.config.enabled:
+        try:
+            result = await client.chat(build_messages(question, contexts))
+            if result.text:
+                print(f"[LLM] model={client.config.model} usage={result.usage.total_tokens} "
+                      f"finish={result.finish_reason}")
+                return result.text, False, None
+            print("[WARN] LLM 返回空内容，降级模板回答")
+        except LLMError as e:
+            print(f"[WARN] LLM 调用失败，降级模板回答：status={e.status} msg={e}")
+        except Exception as e:
+            print(f"[ERROR] LLM 未知异常，降级模板回答：{e}")
+
+    return _mock_answer(contexts), True, "llm"
+
+
+def _sources_from_contexts(contexts: list[dict]) -> list[dict]:
+    return [
+        {"title": d["title"], "snippet": d["content"][:80] + ("..." if len(d["content"]) > 80 else "")}
+        for d in contexts
+    ]
 
 
 @app.post("/api/rag/chat", response_model=ChatResponse)
@@ -186,32 +182,19 @@ async def rag_chat(req: ChatRequest):
         raise HTTPException(status_code=500, detail="知识库检索失败")
 
     if not contexts:
-        return ChatResponse(
-            answer="抱歉，我在门店知识库中没有找到相关资料。您可以换个说法再问，或联系人工客服（400-000-1234）。",
-            sources=[],
-            hit=False,
-        )
+        return ChatResponse(answer=REFUSAL_TEXT, sources=[], hit=False, degraded=False)
 
-    try:
-        answer = await generate_answer(question, contexts)
-    except Exception as e:
-        print(f"[ERROR] llm generate failed: {e}")
-        fallback_parts = [f"{d['title']}：{d['content'][:80]}..." for d in contexts]
-        return ChatResponse(
-            answer="智能生成服务暂时繁忙，以下是您可能需要的门店规则：\n" + "\n".join(fallback_parts),
-            sources=[Source(title=d["title"], snippet=d["content"][:80] + "...") for d in contexts],
-            hit=True,
-            degraded=True,
-        )
-
-    sources = [
-        Source(title=d["title"], snippet=d["content"][:80] + ("..." if len(d["content"]) > 80 else ""))
-        for d in contexts
-    ]
-    return ChatResponse(answer=answer, sources=sources, hit=True)
+    answer, degraded, stage = await generate_answer(question, contexts)
+    return ChatResponse(
+        answer=answer,
+        sources=_sources_from_contexts(contexts),
+        hit=True,
+        degraded=degraded,
+        degraded_stage=stage,
+    )
 
 
-# ==================== RAG 流式接口（SSE 源） ====================
+# ==================== RAG 流式接口（SSE 源，真流式） ====================
 def _sse(payload: dict) -> str:
     """把 dict 编码成一条 SSE 事件：data: {json}\n\n（两个换行表示事件结束）"""
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
@@ -223,37 +206,67 @@ async def rag_chat_stream(req: ChatRequest):
     if not question:
         raise HTTPException(status_code=422, detail="问题不能为空")
 
-    contexts = retrieve_context(question, top_k=2)
+    try:
+        contexts = retrieve_context(question, top_k=2)
+    except Exception as e:
+        print(f"[ERROR] retrieve failed: {e}")
+        raise HTTPException(status_code=500, detail="知识库检索失败")
 
     async def event_generator():
         if not contexts:
             yield _sse({
                 "type": "done",
-                "answer": "抱歉，我在门店知识库中没有找到相关资料。您可以联系人工客服：400-000-1234。",
+                "answer": REFUSAL_TEXT,
                 "sources": [],
                 "hit": False,
                 "degraded": False,
+                "degraded_stage": None,
+                "prompt_version": PROMPT_VERSION,
             })
             yield "data: [DONE]\n\n"
             return
 
-        try:
-            full_answer = await generate_answer(question, contexts)
-            # 教学版：把完整答案切块 + 短暂 sleep 模拟流式输出。
-            # 真实项目：调用 LLM 时传 stream=True，解析 delta.content 后逐块 yield _sse({"type":"delta","content":...})
-            step = 6
-            for i in range(0, len(full_answer), step):
-                chunk = full_answer[i:i + step]
-                yield _sse({"type": "delta", "content": chunk})
-                await asyncio.sleep(0.03)
+        answer_parts: list[str] = []
+        degraded = False
+        stage: Optional[str] = None
 
-            sources = [{"title": d["title"], "snippet": d["content"][:80]} for d in contexts]
+        try:
+            client = get_llm_client()
+            if client.config.enabled:
+                try:
+                    async for chunk in client.stream_chat(build_messages(question, contexts)):
+                        answer_parts.append(chunk)
+                        yield _sse({"type": "delta", "content": chunk})
+                    if not answer_parts:
+                        raise LLMError("LLM 返回空流", retryable=False)
+                except LLMError as e:
+                    degraded = True
+                    stage = "llm"
+                    print(f"[WARN] 流式 LLM 失败/中断：{e}")
+                    # 还没输出任何内容 → 降级为 mock 模板回答；已输出部分则保留，标记降级收尾
+                    if not answer_parts:
+                        fallback = _mock_answer(contexts)
+                        answer_parts.append(fallback)
+                        for i in range(0, len(fallback), 12):
+                            yield _sse({"type": "delta", "content": fallback[i:i + 12]})
+                            await asyncio.sleep(0.02)
+            else:
+                degraded = True
+                stage = "llm"
+                fallback = _mock_answer(contexts)
+                answer_parts.append(fallback)
+                for i in range(0, len(fallback), 12):
+                    yield _sse({"type": "delta", "content": fallback[i:i + 12]})
+                    await asyncio.sleep(0.02)
+
             yield _sse({
                 "type": "done",
-                "answer": full_answer,
-                "sources": sources,
+                "answer": "".join(answer_parts),
+                "sources": _sources_from_contexts(contexts),
                 "hit": True,
-                "degraded": False,
+                "degraded": degraded,
+                "degraded_stage": stage,
+                "prompt_version": PROMPT_VERSION,
             })
         except Exception as e:
             print(f"[ERROR] rag stream failed: {e}")

@@ -3,7 +3,7 @@
 > 给新会话里的 Claude：先读本文件，再看 `notes/00-新手上路指南.md` 与 `milktea-planet/README.md`。
 > 最后更新：2026-12-19。用户是中文学习者，项目入门阶段，回答用中文，先结论后细节，代码与原理并重。
 >
-> Git：`JavaLearn/` 已初始化为独立仓库（分支 `main`，未配置 remote，不提交到 GitHub；也**不要提交到上层家目录仓库 `wzyhome`**）。基线提交 `06bf255` 后新增了模块七/附录 G 文档（截 2026-12-19 未再 commit，工作区有未提交改动）；按用户要求才提交。
+> Git：`JavaLearn/` 已初始化为独立仓库（分支 `main`，未配置 remote，不提交到 GitHub；也**不要提交到上层家目录仓库 `wzyhome`**）。已有提交：`06bf255` 基线（v0.6）、`e07f5f4` 模块七/附录 G 文档；后续 v0.7 P1/P2 升级代码改动在工作区（按用户要求再提交）。
 
 ---
 
@@ -59,7 +59,8 @@ C:\Users\wzyls\Desktop\JavaLearn\
   - `POST /api/rag/chat`、`POST /api/rag/chat/stream`：知识库检索 → 拼 Prompt → 生成回答。
   - `generate_answer()`：**未配置 `LLM_BASE_URL/LLM_API_KEY` 时走 mock 模板回答**（当前运行状态即如此）；配置后调用 OpenAI 兼容 `/chat/completions`（默认 `LLM_MODEL=deepseek-chat`，可换通义/DeepSeek/OpenAI/Ollama/vLLM 等）。
   - 检索为中文二元组/停用词打分，无向量库（是笔记模块六的进阶方向）。
-- **模块七（第 27–36 课）与附录 G 已写入笔记（2026-12-19）**：AI 工程化实战全 10 课 + 术语/上线清单，是 v0.7 的实现指南与验收标准。**项目代码尚未按模块七改造，仍是 v0.6（AI 默认 mock/关键词检索）**；若用户要升级项目，按模块七 P1–P8 分阶段做并同步更新 README。
+- **v0.7 升级进行中（2026-12-19）**：AI 服务已完成模块七 P1（`llm_client.py`/`prompts.py`，真实 LLM 与 `stream=True` 真流式，缺省降级 mock 且 `degraded=true`）与 P2（`chunking.py`/`embeddings.py`/`vector_store.py`/`ingest.py`，Compose 新增 qdrant 服务；本地已用伪向量入库验证 6 chunks 幂等）。新增 17 个 Python unittest 全过。当前仅 `milktea-qdrant` 与 `milktea-ai` 容器在运行；检索链路仍用旧的 `retrieve_context`（P3 再接混合检索/Rerank）。详见 `milktea-planet/README.md` 文末「v0.7 AI 工程化升级进度」。
+- **模块七（第 27–36 课）与附录 G 已写入笔记（2026-12-19）**：AI 工程化实战全 10 课 + 术语/上线清单，是 v0.7 的实现指南与验收标准。项目正按 P1–P8 分阶段升级，已完成 P1/P2，其余待继续并同步更新 README。
 - **鉴权**：Spring Security 6 `SecurityFilterChain`；`JwtAuthenticationFilter` 解析 `Authorization: Bearer <jwt>`；权限名 `ROLE_<JWT角色>`（`hasRole("ADMIN")`）；`@AuthenticationPrincipal Long memberId` 取当前会员。
   - 安全配置要点：CSRF 关闭、无状态 Session、CORS 允许 `localhost:*`、`DispatcherType.ASYNC/ERROR` permitAll（SSE 异步派发需要）。
 - **默认账号**（密码 `123456`，BCrypt 哈希已写入 `sql/init.sql`）：
