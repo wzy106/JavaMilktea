@@ -4,10 +4,19 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: milktea-planet/backend
@@ -21,11 +30,19 @@ jobs:
           cache-dependency-path: milktea-planet/backend/pom.xml
       - name: Build & test backend
         run: |
-          chmod +x mvnw
-          ./mvnw -B verify
+          if [ -f .mvn/wrapper/maven-wrapper.properties ]; then
+            # 兼容经 Windows 上传/换行差异检出：统一 LF 并确保 mvnw 可执行
+            sed -i 's/\r$//' mvnw
+            chmod +x mvnw
+            ./mvnw -B -ntp verify
+          else
+            echo "::warning::.mvn/wrapper 缺失，回退使用 runner 自带 mvn"
+            mvn -B -ntp verify
+          fi
 
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: milktea-planet/frontend
@@ -33,16 +50,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          # unplugin-auto-import / unplugin-vue-components 要求 Node >= 20.19；直接使用 Node 22 LTS
+          node-version: '22'
           cache: npm
           cache-dependency-path: milktea-planet/frontend/package-lock.json
       - name: Install & build frontend
         run: |
-          npm ci
+          npm ci --no-audit --no-fund
           npm run build
 
   ai-service:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       qdrant:
         image: qdrant/qdrant:v1.12.4
@@ -59,7 +78,9 @@ jobs:
           cache: pip
           cache-dependency-path: milktea-planet/ai-service/requirements.txt
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
       - name: Compile & unit tests (mock, no external keys)
         env:
           AI_SESSION_REDIS_ENABLED: 'false'
@@ -67,17 +88,21 @@ jobs:
           AI_REDIS_ENABLED: 'false'
           AI_RATE_LIMIT_ENABLED: 'false'
         run: |
-          python -m compileall -q ai_service.py llm_client.py prompts.py chunking.py embeddings.py vector_store.py ingest.py retrieval.py bm25_index.py fusion.py rerank.py query_rewrite.py context_builder.py guardrails.py session_store.py cache.py rate_limit.py telemetry.py evaluation
+          python -m compileall -q ai_service.py llm_client.py prompts.py chunking.py embeddings.py vector_store.py ingest.py retrieval.py bm25_index.py fusion.py rerank.py query_rewrite.py context_builder.py guardrails.py session_store.py cache.py rate_limit.py telemetry.py trace.py evaluation
           python ingest.py --dry-run
           python -m unittest discover -s tests -v
       - name: Mock evaluation gate (guardrails + retrieval + generation + streaming, no external keys)
         env:
           QDRANT_URL: http://localhost:6333
           PYTHON_BIN: python
-        run: ../scripts/eval.sh --mock
+        run: |
+          # 兼容 Windows 提交/上传导致的脚本权限或 CRLF 差异（与 backend 的 mvnw 处理同理）
+          sed -i 's/\r$//' ../scripts/eval.sh ../scripts/verify.sh
+          bash ../scripts/eval.sh --mock
 
   compose-config:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Validate docker-compose.yml

@@ -284,7 +284,7 @@ milktea-planet/
   - 60 条真实检索评估：首次（含 60 次真实 Embedding，并发 4）约 24s，缓存命中后约 13s（仍含 4 条多轮的 LLM 改写），相比原先十余分钟大幅缩短。
 - **基线门禁**：`evaluation/baselines/{retrieval_eval,generation_eval}.json` 保存基线，`evaluation/baseline.py` 做相对回退对比（检索：Hit/Recall/MRR/NDCG 下降容忍、拒答召回下降容忍、误拒答上升容忍；生成：拒答/引用/关键词覆盖下降容忍、降级率上升容忍）；样本数变化会要求更新基线（`--no-baseline` 仅用于 mock/调试）。
 - **离线 mock 评估实测**（`scripts/eval.sh --mock`，24s，跳过基线）：检索 Hit=0.9434、误拒答 0.0566、拒答召回 1.0；生成拒答准确率 0.95、引用率 0.833（均为无外部 Key 的降级链路）。
-- **CI**：`.github/workflows/ci.yml` 的 ai-service job 增加 `qdrant/qdrant:v1.12.4` service 与 `../scripts/eval.sh --mock` 步骤；YAML 已校验，并在本机用同等 Qdrant/脚本命令模拟通过（仍未在 GitHub 实际运行）。
+- **CI**：`.github/workflows/ci.yml` 的 ai-service job 增加 `qdrant/qdrant:v1.12.4` service 与 `../scripts/eval.sh --mock` 步骤；支持 `workflow_dispatch` 手动触发、`permissions: contents: read`、同分支并发取消、job 超时与前端 Node 22（`unplugin-*` 要求 Node ≥ 20.19）。针对 Windows 上传/检出差异，CI 会对 `mvnw`、`scripts/*.sh` 统一做 LF 归一化并将脚本改为 `bash ../scripts/eval.sh` 调用（不再依赖可执行位），`mvnw` 缺失 wrapper 时回退 runner 自带 `mvn`；`eval.sh --mock` 对 Qdrant 就绪最多重试 30s。已在本机按 Linux 容器/Node 20/22 模拟验证全部 job 步骤（后端 48 测试、前端构建、Python 3.11 的 66 测试 + mock 评估、Compose 校验）；GitHub 实际运行仍需推送最新提交。
 
 ### Loop 工程增强（P1，2026-12-20）
 

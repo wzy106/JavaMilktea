@@ -20418,7 +20418,7 @@ avg_keyword_coverage=0.817  degraded_rate=0.000  avg_latency=5.14s
 
 #### P8 交付（部分）
 
-- 新增根目录 `.github/workflows/ci.yml`：后端 `./mvnw verify`、前端 `npm ci && npm run build`、Python 编译+单测（2026-12-20 更新为 66 个 + `ingest.py --dry-run` + Qdrant service 与 `../scripts/eval.sh --mock`（含护栏/流式），禁用 Redis、不依赖外部 Key）、Compose 配置校验（**未在 GitHub 实际运行**，本机同命令模拟通过）。
+- 新增根目录 `.github/workflows/ci.yml`：后端 `./mvnw verify`、前端 `npm ci && npm run build`、Python 编译+单测（2026-12-20 更新为 66 个 + `ingest.py --dry-run` + Qdrant service 与 `../scripts/eval.sh --mock`（含护栏/流式），禁用 Redis、不依赖外部 Key）、Compose 配置校验（**未在 GitHub 实际运行**，本机同命令模拟通过）。CI 跨平台加固：Node 22（unplugin 需 ≥20.19）、`mvnw`/`scripts/*.sh` 做 LF 归一化且用 `bash ../scripts/eval.sh` 调用、`mvnw` 缺 wrapper 回退系统 mvn、Qdrant 就绪最多等 30s、支持 `workflow_dispatch` / `permissions` / 并发取消 / job 超时；已用 Linux 容器模拟后端 48 测试、Node 20/22 前端构建、Python 3.11 的 66 测试 + mock 评估通过。
 - 2026-12-20 增补：`micrometer-registry-prometheus` 与 `/actuator/prometheus`；`observability/`（Prometheus/Grafana 可选 profile）；`sql/migrations/V2__ai_feedback.sql`；`docker-compose.yml` 增加 `KB_VERSION_CACHE_TTL_SECONDS`、`BM25_MIN_SCORE` 与 `observability` profile；**未做**：Kubernetes/灰度发布自动化、知识库管理后台、HTTPS。
 - `docker-compose.yml` 扩展：新增 Qdrant、`python-ai` 依赖 qdrant/redis、注入 Redis/Qdrant/评估/限流/Rerank 环境变量；`KB_VERSION`。
 - 未做：Kubernetes/灰度发布自动化、反馈 👍/👎 接口与表（第 30 课 SQL 仅为笔记设计）、知识库管理后台、自动蓝绿 Alias 切换、HTTPS。

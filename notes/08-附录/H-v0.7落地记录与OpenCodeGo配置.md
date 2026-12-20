@@ -154,7 +154,7 @@ cd C:\Users\wzyls\Desktop\JavaLearn\milktea-planet
 | 坏例导出（反馈闭环） | `export_bad_cases.py`：从 `ai_feedback` 点踩 + 可选 `chat_history` 降级/未命中导出 `needs_review=true` 候选，按规范化问题去重并跳过已在 dataset 的题 | 测试数据（1 点踩 + 1 降级）导出 2 条候选；输出 `evaluation/candidates/`（已 `.gitignore`）；人工补全后并入 dataset |
 | TraceId 全链路 | Java `TraceIdFilter`（沿用/生成 `X-Trace-Id`、MDC、响应头、日志 pattern `[%X{traceId}]`）+ `AsyncConfig` MDC TaskDecorator + `AiServiceClient`/`RagStreamClient` 透传；Python `trace.py` 中间件/contextvar/日志 `[trace=...]`/LLM 头透传 | 直连 Python `trace-direct-12345`、Java 非流式 `trace-java-12345`、SSE 流式 `trace-stream-12345` 均在响应头与两端日志贯通；缺省生成 32 位 ID |
 | SLO / 告警 | 新增 `observability/SLO.md`；`alerts.yml` 扩展为 8 条（目标 down、错误率、P95 延迟、降级占比/速率、网关失败、成本、护栏） | PyYAML 解析通过；`promtool check rules` 输出 `SUCCESS: 8 rules found` |
-| CI / mock 评估 | `scripts/eval.sh --mock` 扩展为护栏 + 检索 + 生成 + 流式；`--real` 支持 `--streaming-only`、`--guardrails-only`、`--judge` 等；报告/摘要自动回写 | 本机全量 mock 评估约 **28s** 全部 `[GATE PASS]`（mock 流式 TTFT 0.088s、P95 0.175s）；CI YAML 已校验、本机模拟通过，仍未在 GitHub 实跑 |
+| CI / mock 评估 | `scripts/eval.sh --mock` 扩展为护栏 + 检索 + 生成 + 流式；`--real` 支持 `--streaming-only`、`--guardrails-only`、`--judge` 等；报告/摘要自动回写 | 本机全量 mock 评估约 **28s** 全部 `[GATE PASS]`（mock 流式 TTFT 0.088s、P95 0.175s）；CI YAML 已校验、本机模拟通过；CI 加固：Node 22、mvnw/scripts LF 归一化 + `bash` 调用、`mvnw` 缺失 wrapper 回退系统 mvn、Qdrant 就绪重试 30s、`workflow_dispatch`/并发取消/超时 |
 | 测试 | Python **66**（P1 +10 门禁配置/摘要/坏例导出/护栏评估/流式与 Judge 解析/TraceId；P2 +1 旧集合前缀）；Java **48**（TraceIdFilter 3 + Outbox 6 + SchedulerLock 5） | 全部通过 |
 
 常用命令：

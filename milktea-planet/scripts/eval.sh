@@ -92,8 +92,16 @@ if [ "$MODE" = "mock" ]; then
   fi
 
   if want retrieval; then
-    if ! "$PY" -c "import urllib.request; urllib.request.urlopen('${QDRANT_URL%/}/readyz', timeout=2)" >/dev/null 2>&1; then
-      echo "[eval] Qdrant 不可用：$QDRANT_URL。请先 docker compose up -d qdrant，或改用 --generation-only" >&2
+    QDRANT_READY=0
+    for _ in $(seq 1 30); do
+      if "$PY" -c "import urllib.request; urllib.request.urlopen('${QDRANT_URL%/}/readyz', timeout=2)" >/dev/null 2>&1; then
+        QDRANT_READY=1
+        break
+      fi
+      sleep 1
+    done
+    if [ "$QDRANT_READY" != "1" ]; then
+      echo "[eval] Qdrant 不可用：$QDRANT_URL（已等待 30s）。请先 docker compose up -d qdrant，或改用 --generation-only" >&2
       exit 2
     fi
     echo "==> [mock] 检索评估（伪 Embedding + Qdrant + BM25/RRF，无外部 API）"

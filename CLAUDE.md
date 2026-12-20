@@ -204,7 +204,7 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 
 ## 6. 已知简化 / 可继续完善（除非用户要求，不要擅自大改）
 
-- 测试：Java 12 个测试类 48 用例（含 4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库、TraceIdFilter、Outbox、SchedulerLock）；无 Controller/Service 集成测试/Testcontainers；Python 66 个单测。CI workflow 已加 Qdrant service + mock eval（含护栏/流式）步骤，本机模拟通过但未在 GitHub 实跑。
+- 测试：Java 12 个测试类 48 用例（含 4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库、TraceIdFilter、Outbox、SchedulerLock）；无 Controller/Service 集成测试/Testcontainers；Python 66 个单测。CI workflow 已加 Qdrant service + mock eval（含护栏/流式）步骤，并加固跨平台兼容（Node 22、mvnw/scripts CRLF 归一化、`bash` 调用脚本、Qdrant 就绪重试 30s、`workflow_dispatch`/并发取消/超时）；在 Linux 容器中模拟各 job 步骤通过（后端 48、前端 Node 20/22 构建、Python 3.11 66 测试 + mock 评估），但仍未在 GitHub 实际跑最新提交。
 - P0/P1/P2 已落地（部分）：`scripts/verify.sh`、`scripts/eval.sh`（mock/real 护栏+检索+生成+流式+Judge）、评估并发与 Embedding 缓存、基线回退门禁、`gate_thresholds.json` + 摘要、`export_bad_cases.py`、`evaluate_guardrails/streaming/judge.py`、`TraceIdFilter`/`trace.py`、`observability/SLO.md` + 8 条告警 + 14 面板、事务性 Outbox + 中继补偿、Redis 定时任务分布式锁（ShedLock 风格）、阶段指标 TTFT/检索/LLM、`fault_drill.py`、k6 `loadtest.js`、`ingest.py --prune-old`。
 - 后续 P2/P3 剩余：OpenTelemetry/Jaeger 与 Langfuse、Testcontainers 后端集成测试、Playwright 前端 E2E、外部 Rerank 接入与评估对比、语义缓存/Token 预算/模型路由、知识库管理后台、点踩标注后台/自动回流、K8s/HTTPS/灰度、CI 在 GitHub 实跑、依赖/镜像扫描与备份演练。
 - 安全：登出黑名单与登录失败锁定已实现（Redis 不可用时 fail-open）；生产 HTTPS/密钥管理（Vault/KMS）、`/actuator/prometheus` 内网收口、上传边界测试未做；compose 有默认密钥/密码（教学用，Key 在未跟踪的 `.env`）。
