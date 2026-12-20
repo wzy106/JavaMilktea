@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.milktea.planet.common.Result;
 import com.milktea.planet.security.JwtAuthenticationFilter;
 import com.milktea.planet.security.JwtUtils;
+import com.milktea.planet.security.TokenBlacklistService;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
@@ -32,16 +33,20 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtUtils jwtUtils;
+    private final TokenBlacklistService blacklistService;
     private final ObjectMapper objectMapper;
 
-    public SecurityConfig(JwtUtils jwtUtils, ObjectMapper objectMapper) {
+    public SecurityConfig(JwtUtils jwtUtils,
+                          TokenBlacklistService blacklistService,
+                          ObjectMapper objectMapper) {
         this.jwtUtils = jwtUtils;
+        this.blacklistService = blacklistService;
         this.objectMapper = objectMapper;
     }
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(jwtUtils);
+        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(jwtUtils, blacklistService);
 
         http
                 .csrf(AbstractHttpConfigurer::disable)
@@ -50,7 +55,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // SSE 异步派发/错误派发在初始请求已验证过鉴权；放行内部派发，避免 SseEmitter 完成时被重复拦截
                         .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/api/auth/**", "/actuator/health").permitAll()
+                        .requestMatchers("/api/auth/**", "/actuator/health", "/actuator/info", "/actuator/prometheus").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/drinks/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/drinks").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/drinks/**").hasRole("ADMIN")

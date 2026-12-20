@@ -97,6 +97,18 @@ CREATE TABLE IF NOT EXISTS chat_history (
     KEY idx_chat_member_time (member_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- AI 客服用户反馈（第 30 课反馈闭环）：同一会员对同一条回答只保留最新一次评价
+CREATE TABLE IF NOT EXISTS ai_feedback (
+    id              BIGINT       PRIMARY KEY AUTO_INCREMENT,
+    chat_history_id BIGINT       NOT NULL COMMENT '关联 chat_history.id',
+    member_id       BIGINT       NOT NULL,
+    rating          TINYINT      NOT NULL COMMENT '1 赞 / -1 踩',
+    comment         VARCHAR(500) NULL,
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_feedback_member (member_id, created_at),
+    UNIQUE KEY uk_feedback_history_member (chat_history_id, member_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- 可选：本地消息表（Outbox）用于保证“业务提交成功则消息一定发出”
 CREATE TABLE IF NOT EXISTS outbox_message (
     id           BIGINT       PRIMARY KEY AUTO_INCREMENT,
@@ -112,18 +124,19 @@ CREATE TABLE IF NOT EXISTS outbox_message (
     KEY idx_outbox_status (status, next_retry_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 初始数据（密码哈希请用 BCryptPasswordEncoder 生成后替换，下面是示例占位）
+-- 初始数据（种子账号密码均为 123456，已使用 BCrypt 哈希存储）
 INSERT INTO drinks (name, category, price_cents, stock) VALUES
   ('波霸奶茶', 'MILK_TEA', 1550, 100),
   ('满杯柠檬茶', 'FRUIT_TEA', 1200, 80),
   ('生椰拿铁', 'COFFEE', 1800, 60);
 
 INSERT INTO members (phone, name, password_hash, role) VALUES
-  ('13800000001', '小甜', '$2a$10$replace.with.a.real.bcrypt.hash.generated.by.encoder.xxxxx', 'MEMBER'),
-  ('13800000002', '店长', '$2a$10$replace.with.a.real.bcrypt.hash.generated.by.encoder.xxxxx', 'ADMIN');
+  ('13800000001', '小甜', '$2a$10$iMPxUPd/AdE3r9N2vZuKsOJuFzZurs.MyfZvcwFVFZxh1Xj/vsEXO', 'MEMBER'),
+  ('13800000002', '店长', '$2a$10$x.N0ABAaYTlCHg0yaXpICO1O/GUx42cF.q7Z4kIe7n/wnI5MtxWlC', 'ADMIN');
 ```
 
-> MySQL 初始化脚本里 `INSERT` 的 BCrypt 哈希必须是真实生成的（用 `new BCryptPasswordEncoder().encode("123456")` 打印一个替换）；否则登录会失败。也可以在应用启动后调 `/api/auth/register` 注册管理员再手工把 `role` 改为 `ADMIN`（或增加管理员邀请码机制）。
+> MySQL 初始化脚本里 `INSERT` 的 BCrypt 哈希必须是真实生成的（用 `new BCryptPasswordEncoder().encode("123456")` 打印一个替换）；否则登录会失败。`milktea-planet/sql/init.sql` 已内置上述种子哈希。<br>
+> 已有数据库升级（`init.sql` 仅对空卷生效）：执行 `docker compose exec -T mysql mysql -uroot -p123456 milktea_planet < sql/migrations/V2__ai_feedback.sql` 补建 `ai_feedback` 表。
 
 ---
 

@@ -18,7 +18,7 @@
 >
 > **说明**：本模块是 v0.7 的完整实现指南，建议学完一课、在项目里完成对应的一个小任务，再进入下一课。
 >
-> **✅ 落地状态（2026-12-19）**：`milktea-planet` 已按本模块落地 **v0.7.0 核心（P1–P7）**：真实 LLM 流式（OpenCode Go）、Qdrant + qwen3-embedding-8b 入库、混合检索（BM25 + 向量 + RRF）与多轮改写、可选 Rerank（未配置自动跳过）、评估脚本与门禁、Prompt/护栏/Redis 会话、版本化缓存/令牌桶限流/Resilience4j 降级、Python `/metrics`。实测 32 个单测通过、检索评估 Hit/Recall/MRR/NDCG@3 均 1.0、生成评估拒答准确率 1.0、全栈经 Nginx+Java 联调通过。**完整实测数据、与教学版的差异和待办项见：[附录 H：v0.7 落地记录与 OpenCode Go 接入实测](../08-附录/H-v0.7落地记录与OpenCodeGo配置.md)。** 未完成项：Ragas、自动蓝绿 Alias、完整 Prometheus/Grafana/Jaeger 栈、反馈 API/UI、外部 Rerank 服务等。
+> **✅ 落地状态（2026-12-19，2026-12-20 增补）**：`milktea-planet` 已按本模块落地 **v0.7.0 核心（P1–P7）+ 增补**：真实 LLM 流式（OpenCode Go）、Qdrant + qwen3-embedding-8b 入库、混合检索（BM25 + 向量 + RRF）与多轮改写、可选 Rerank（未配置自动跳过）、评估脚本与门禁（评估集 36 条）、Prompt/护栏/Redis 会话、版本化缓存/令牌桶限流/Resilience4j 降级、Qdrant Alias 蓝绿更新、反馈闭环（`ai_feedback` + 👍/👎）、登录锁定/登出黑名单、流式 Token 计量、Python `/metrics` + Java `/actuator/prometheus` + Compose 可选 Prometheus/Grafana 观测栈、Element Plus 按需引入。实测 Python 47 个单测、Java 34 个单测通过；检索评估 36 条 Hit/Recall/MRR/NDCG@3 均 1.0、拒答召回 1.0；生成评估（15 条）拒答准确率 1.0；全栈经 Nginx+Java 联调并通过故障/蓝绿回滚演练。**完整实测数据、与教学版的差异和待办项见：[附录 H：v0.7 落地记录与 OpenCode Go 接入实测](../08-附录/H-v0.7落地记录与OpenCodeGo配置.md)。** 仍未完成：Ragas、OpenTelemetry/Jaeger 链路追踪、外部 Rerank 服务、Kubernetes/HTTPS、CI 在 GitHub 实跑等。
 
 ---
 

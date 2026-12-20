@@ -11,7 +11,8 @@ public record AiChatResponse(
         String answer,
         List<Source> sources,
         boolean hit,
-        boolean degraded
+        boolean degraded,
+        Long historyId
 ) {
 
     public AiChatResponse {
@@ -24,7 +25,12 @@ public record AiChatResponse(
     public record Source(String title, String snippet) {
     }
 
+    /** 附上 chat_history 主键，供前端提交 👍/👎 反馈时关联（第 30 课） */
+    public AiChatResponse withHistoryId(Long id) {
+        return new AiChatResponse(code, message, answer, sources, hit, degraded, id);
+    }
+
     public static AiChatResponse fallback(String answer) {
-        return new AiChatResponse(200, "fallback", answer, List.of(), false, true);
+        return new AiChatResponse(200, "fallback", answer, List.of(), false, true, null);
     }
 }

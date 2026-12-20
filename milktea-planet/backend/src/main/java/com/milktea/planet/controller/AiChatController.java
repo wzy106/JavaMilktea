@@ -4,16 +4,18 @@ import com.milktea.planet.client.RagStreamClient;
 import com.milktea.planet.common.Result;
 import com.milktea.planet.dto.AiChatRequest;
 import com.milktea.planet.dto.AiChatResponse;
-import com.milktea.planet.entity.ChatHistory;
+import com.milktea.planet.dto.AiFeedbackRequest;
 import com.milktea.planet.exception.BusinessException;
-import com.milktea.planet.mapper.ChatHistoryMapper;
 import com.milktea.planet.service.AiResilienceService;
+import com.milktea.planet.service.ChatHistoryService;
+import com.milktea.planet.service.FeedbackService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.MediaType;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -25,7 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.time.Duration;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/ai")
@@ -33,22 +35,31 @@ public class AiChatController {
 
     private static final Logger log = LoggerFactory.getLogger(AiChatController.class);
     private static final int RATE_LIMIT_PER_MINUTE = 10;
+    /** 原子 INCR + 首次 EXPIRE，避免并发下 key 永不过期 */
+    private static final DefaultRedisScript<Long> RATE_LIMIT_SCRIPT = new DefaultRedisScript<>(
+            "local c = redis.call('INCR', KEYS[1]); "
+                    + "if c == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end; "
+                    + "return c",
+            Long.class);
 
     private final AiResilienceService aiResilienceService;
     private final RagStreamClient ragStreamClient;
     private final StringRedisTemplate redis;
-    private final ChatHistoryMapper chatHistoryMapper;
+    private final ChatHistoryService chatHistoryService;
+    private final FeedbackService feedbackService;
     private final ThreadPoolTaskExecutor streamingExecutor;
 
     public AiChatController(AiResilienceService aiResilienceService,
                             RagStreamClient ragStreamClient,
                             StringRedisTemplate redis,
-                            ChatHistoryMapper chatHistoryMapper,
+                            ChatHistoryService chatHistoryService,
+                            FeedbackService feedbackService,
                             @Qualifier("streamingExecutor") ThreadPoolTaskExecutor streamingExecutor) {
         this.aiResilienceService = aiResilienceService;
         this.ragStreamClient = ragStreamClient;
         this.redis = redis;
-        this.chatHistoryMapper = chatHistoryMapper;
+        this.chatHistoryService = chatHistoryService;
+        this.feedbackService = feedbackService;
         this.streamingExecutor = streamingExecutor;
     }
 
@@ -56,36 +67,64 @@ public class AiChatController {
     public Result<AiChatResponse> chat(@Valid @RequestBody AiChatRequest request,
                                        @AuthenticationPrincipal Long memberId) {
         checkRateLimit(memberId);
+        String question = request.question().trim();
         long start = System.currentTimeMillis();
-        AiChatResponse resp = aiResilienceService.chat(memberId, request.question().trim(), request.sessionId());
+        AiChatResponse resp = aiResilienceService.chat(memberId, question, request.sessionId());
         long cost = System.currentTimeMillis() - start;
-        saveHistory(memberId, request.question().trim(), resp, cost);
-        return Result.success(resp);
+        Long historyId = chatHistoryService.record(memberId, question, resp.answer(),
+                resp.hit(), resp.degraded(), cost);
+        return Result.success(resp.withHistoryId(historyId));
     }
 
+    /**
+     * SSE 流式问答。同时兼容前端传 sessionId 与 session_id（历史参数名），避免多轮会话 ID 丢失。
+     * 聊天记录与 historyId 由 RagStreamClient 在收到 Python done 事件时落库并注入响应。
+     */
     @GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamChat(@RequestParam String question,
                                  @RequestParam(required = false) String sessionId,
+                                 @RequestParam(name = "session_id", required = false) String sessionIdSnake,
                                  @AuthenticationPrincipal Long memberId,
                                  HttpServletResponse response) {
         if (question == null || question.isBlank() || question.length() > 500) {
             throw new BusinessException(400, "问题不能为空且最多 500 字");
         }
+        String resolvedSessionId = firstNonBlank(sessionId, sessionIdSnake);
+        if (resolvedSessionId != null && resolvedSessionId.length() > 64) {
+            throw new BusinessException(400, "会话 ID 最多 64 个字符");
+        }
         checkRateLimit(memberId);
         response.setHeader("X-Accel-Buffering", "no");
         SseEmitter emitter = new SseEmitter(60_000L);
-        streamingExecutor.execute(() -> ragStreamClient.streamChat(memberId, question.trim(), sessionId, emitter));
+        String trimmedQuestion = question.trim();
+        streamingExecutor.execute(() ->
+                ragStreamClient.streamChat(memberId, trimmedQuestion, resolvedSessionId, emitter));
         return emitter;
+    }
+
+    /** 用户反馈 👍/👎（第 30 课）：关联 chat_history，幂等 upsert，并计入 Micrometer 指标 */
+    @PostMapping("/feedback")
+    public Result<Void> feedback(@Valid @RequestBody AiFeedbackRequest request,
+                                 @AuthenticationPrincipal Long memberId) {
+        feedbackService.submit(memberId, request);
+        return Result.success();
+    }
+
+    private String firstNonBlank(String a, String b) {
+        if (a != null && !a.isBlank()) {
+            return a.trim();
+        }
+        if (b != null && !b.isBlank()) {
+            return b.trim();
+        }
+        return null;
     }
 
     private void checkRateLimit(Long memberId) {
         try {
             String window = String.valueOf(System.currentTimeMillis() / 60_000);
             String rateKey = "milktea:ratelimit:ai:chat:" + memberId + ":" + window;
-            Long count = redis.opsForValue().increment(rateKey);
-            if (count != null && count == 1L) {
-                redis.expire(rateKey, Duration.ofSeconds(70));
-            }
+            Long count = redis.execute(RATE_LIMIT_SCRIPT, List.of(rateKey), "70");
             if (count != null && count > RATE_LIMIT_PER_MINUTE) {
                 throw new BusinessException(429, "提问太频繁啦，请稍后再试～");
             }
@@ -93,21 +132,6 @@ public class AiChatController {
             throw e;
         } catch (Exception e) {
             log.warn("Redis 限流不可用，跳过限流：{}", e.getMessage());
-        }
-    }
-
-    private void saveHistory(Long memberId, String question, AiChatResponse resp, long cost) {
-        try {
-            ChatHistory history = new ChatHistory();
-            history.setMemberId(memberId);
-            history.setQuestion(question);
-            history.setAnswer(resp.answer() == null ? "" : resp.answer());
-            history.setHit(resp.hit() ? 1 : 0);
-            history.setDegraded(resp.degraded() ? 1 : 0);
-            history.setLatencyMs((int) cost);
-            chatHistoryMapper.insert(history);
-        } catch (Exception e) {
-            log.warn("保存聊天记录失败 memberId={}：{}", memberId, e.getMessage());
         }
     }
 }

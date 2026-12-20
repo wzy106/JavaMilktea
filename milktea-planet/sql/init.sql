@@ -92,6 +92,18 @@ CREATE TABLE IF NOT EXISTS chat_history (
     KEY idx_chat_member_time (member_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- AI 客服用户反馈（第 30 课反馈闭环）：同一会员对同一条回答只保留最新一次评价
+CREATE TABLE IF NOT EXISTS ai_feedback (
+    id              BIGINT       PRIMARY KEY AUTO_INCREMENT,
+    chat_history_id BIGINT       NOT NULL COMMENT '关联 chat_history.id',
+    member_id       BIGINT       NOT NULL,
+    rating          TINYINT      NOT NULL COMMENT '1 赞 / -1 踩',
+    comment         VARCHAR(500) NULL,
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_feedback_member (member_id, created_at),
+    UNIQUE KEY uk_feedback_history_member (chat_history_id, member_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- 可选：本地消息表（Outbox）用于保证“业务提交成功则消息一定发出”
 CREATE TABLE IF NOT EXISTS outbox_message (
     id           BIGINT       PRIMARY KEY AUTO_INCREMENT,
@@ -107,7 +119,7 @@ CREATE TABLE IF NOT EXISTS outbox_message (
     KEY idx_outbox_status (status, next_retry_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 初始数据（密码哈希请用 BCryptPasswordEncoder 生成后替换，下面是示例占位）
+-- 初始数据（种子账号密码均为 123456，已使用 BCrypt 哈希存储）
 INSERT INTO drinks (name, category, price_cents, stock) VALUES
   ('波霸奶茶', 'MILK_TEA', 1550, 100),
   ('满杯柠檬茶', 'FRUIT_TEA', 1200, 80),

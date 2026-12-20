@@ -1,6 +1,5 @@
 <script setup>
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()

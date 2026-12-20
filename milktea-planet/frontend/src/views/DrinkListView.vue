@@ -1,6 +1,5 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { getDrinks } from '@/api/drink'
 import { createOrder, payOrder } from '@/api/order'
 

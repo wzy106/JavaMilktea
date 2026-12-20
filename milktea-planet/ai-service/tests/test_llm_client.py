@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from llm_client import LLMClient, LLMConfig, LLMError
+from llm_client import LLMClient, LLMConfig, LLMError, LLMUsage
 
 
 class FailingStream(httpx.AsyncByteStream):
@@ -105,6 +105,24 @@ class LLMClientTest(unittest.IsolatedAsyncioTestCase):
         self.make_client(handler)
         chunks = [c async for c in self.client.stream_chat([{"role": "user", "content": "hi"}])]
         self.assertEqual("".join(chunks), "你好")
+
+    async def test_stream_chat_parses_usage_chunk_when_present(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            content = (
+                'data: {"choices":[{"delta":{"content":"你"}}]}\n\n'
+                'data: {"choices":[{"delta":{"content":"好"}}]}\n\n'
+                'data: {"choices":[],"usage":{"prompt_tokens":18,"completion_tokens":2}}\n\n'
+                'data: [DONE]\n\n'
+            ).encode("utf-8")
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=content)
+
+        self.make_client(handler, stream_include_usage=True)
+        usage = LLMUsage()
+        chunks = [c async for c in self.client.stream_chat(
+            [{"role": "user", "content": "hi"}], usage_out=usage)]
+        self.assertEqual("".join(chunks), "你好")
+        self.assertEqual(usage.prompt_tokens, 18)
+        self.assertEqual(usage.completion_tokens, 2)
 
     async def test_stream_does_not_retry_after_partial_output(self):
         calls = {"n": 0}

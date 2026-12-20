@@ -1,6 +1,5 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { getMyOrders, payOrder, cancelOrder } from '@/api/order'
 
 const STATUS_META = {

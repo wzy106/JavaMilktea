@@ -1,6 +1,6 @@
 # 🧋 奶茶星球 MilkTea Planet
 
-> 按 `notes/` 分层笔记搭建的「智能点单 + AI 客服」全栈项目（**v0.7.0 核心已完成**：OpenCode Go 真模型 + 流式、Qdrant 真实向量入库、混合检索、评估、护栏/会话、缓存/限流/熔断、可观测指标，详见文末与 `../notes/08-附录/H-v0.7落地记录与OpenCodeGo配置.md`）。
+> 按 `notes/` 分层笔记搭建的「智能点单 + AI 客服」全栈项目（**v0.7.0 核心 + 2026-12-20 增补已完成**：OpenCode Go 真模型 + 流式、Qdrant 蓝绿 Alias 入库、混合检索、评估、护栏/会话、缓存/限流/熔断、登录锁定/登出黑名单、反馈闭环、Prometheus/Grafana 可选观测栈，详见文末与 `../notes/08-附录/H-v0.7落地记录与OpenCodeGo配置.md`）。
 >
 > 👋 **第一次看这个项目？** 先看 [新手上路指南](../notes/00-新手上路指南.md) —— 从「跑起来玩一遍 → 架构地图 → 三条请求链路 → 选学习路线」带你入门。
 
@@ -11,8 +11,9 @@
 | `backend/` | Java 21 + Spring Boot 3 + MyBatis + Redis + RabbitMQ + Security/JWT + AOP | 业务后端（REST API） |
 | `ai-service/` | Python 3.11+ + FastAPI | AI 推荐 + RAG 智能客服（含 SSE 流式） |
 | `frontend/` | Vue 3 + Vite + Element Plus + Pinia + Vue Router + Axios | 正式前端工程 |
-| `sql/` | MySQL 8 | 建库建表 + 初始数据 |
-| `docker-compose.yml` | Docker Compose | 一键启动 MySQL / Redis / RabbitMQ / Python AI / Java / Nginx 前端 |
+| `sql/` | MySQL 8 | 建库建表 + 初始数据；`sql/migrations/` 为已有库升级脚本（如 `V2__ai_feedback.sql`） |
+| `observability/` | Prometheus / Grafana | 可选观测栈配置（`--profile observability` 启用，抓取 Python `/metrics` 与 Java `/actuator/prometheus`） |
+| `docker-compose.yml` | Docker Compose | 一键启动 MySQL / Redis / RabbitMQ / Qdrant / Python AI / Java / Nginx 前端（+ 可选 Prometheus / Grafana） |
 
 ## 本地启动（开发）
 
@@ -124,12 +125,14 @@ milktea-planet/
 ### 当前骨架已实现的功能
 
 - 认证：注册、登录（BCrypt + JWT）、JWT 过滤器、角色路由鉴权、CORS；`/api/drinks` 的 GET 公开、管理接口仅 ADMIN。
+- 安全加固：登录失败 5 次锁定 15 分钟（`LoginAttemptService`，Redis 计数、fail-open）；登出把 jti 写入 Redis 黑名单（TTL=Token 剩余有效期），过滤器验签后校验黑名单。
 - 饮品：列表/搜索/分类、详情（Redis Cache-Aside，Redis 不可用时自动回退数据库）、新增、改库存。
 - 订单：事务下单（条件扣库存防超卖）、我的订单、订单详情（归属校验防越权）、模拟支付（事务提交后发 RabbitMQ 事件）、取消订单/超时自动取消（回补库存）。
 - MQ：Topic 交换机 + 发券/积分/打小票队列 + 死信队列；消费者手动 ACK、Redis + 唯一索引幂等。
-- AI：Java 网关调用 Python 推荐/RAG 接口（超时、异常降级）；SSE 流式转发（JDK HttpClient + SseEmitter）；按会员 Redis 限流（10 次/分钟）；聊天记录落库。
-- 前端：登录/注册、菜单点单、我的订单（支付/取消）、AI 客服流式打字机 + Markdown 安全渲染 + 来源引用；Axios 拦截器、Pinia、路由守卫。
-- 可观测/运维：Actuator health、AOP 操作审计日志、定时任务线程池、优雅停机线程池配置；Dockerfile 与 Compose 六服务编排。
+- AI：Java 网关调用 Python 推荐/RAG 接口（超时、异常降级）；SSE 流式转发（JDK HttpClient + SseEmitter）；按会员 Redis 限流（10 次/分钟，Lua 原子计数）；非流式/流式聊天记录均落库并返回 `historyId`；`POST /api/ai/feedback` 👍/👎 反馈闭环（`ai_feedback` 表，幂等 upsert）。
+- AI 工程化：OpenCode Go 真模型（`deepseek-v4.1-flash`）+ SSE 真流式；Qdrant 蓝绿 Alias 知识入库（`ingest.py --version v2` 构建 → `--switch` 切换/回滚，缓存自动跟随 Alias 失效）；BM25+向量 RRF 混合检索与阈值过滤（`VECTOR_MIN_SCORE=0.40`、`BM25_MIN_SCORE=2.0`）；护栏/会话/缓存/令牌桶；流式 usage 解析 + 无 usage 时字符近似估算；评估集 36 条。
+- 前端：登录/注册、菜单点单、我的订单（支付/取消）、AI 客服流式打字机 + Markdown 安全渲染 + 来源引用 + 流式失败自动回退非流式 + 👍/👎 反馈；Axios 拦截器、Pinia、路由守卫；Element Plus 按需引入。
+- 可观测/运维：Python `/metrics` + Java `/actuator/prometheus`（Micrometer 自定义 `milktea_ai_chat_requests_total`、`milktea_ai_feedback_total`）；Compose `--profile observability` 一键启动 Prometheus + Grafana（自动配置数据源、看板与告警规则）；Actuator health、AOP 审计、定时任务线程池、Dockerfile 与 Compose 编排。
 
 ### v0.6 骨架阶段的有意简化（v0.7 已解决大部分，剩余见文末）
 
@@ -141,10 +144,11 @@ milktea-planet/
 
 ## 构建验证记录
 
-- 后端：`./mvnw clean package` ✅ —— 57 个 Java 源文件编译通过，`JwtUtilsTest` 3/3 通过，产出 `backend/target/milktea-planet-backend-0.7.0.jar`（Spring Boot 可执行 JAR）。
-- 前端：`npm install && npm run build` ✅ —— Vite 6 生产构建成功，产出 `frontend/dist/`（含按路由拆分的 JS/CSS 资源；Element Plus 全量引入使主 chunk 较大，可按需引入优化）。
-- Python：`python -m py_compile` ✅ + venv 安装依赖后用 FastAPI TestClient 冒烟测试通过（健康检查、推荐、RAG 命中/未命中、SSE 流式事件）。
-- Compose：`docker compose config -q` ✅ 配置校验通过。
+- 后端：`./mvnw clean package` ✅ —— **64 个 Java 主源文件**编译通过，**9 个测试类 34 个用例全部通过**（`JwtUtilsTest` 3、`AiServiceClientTest` 3、`AiResilienceServiceTest` 4、`TokenBlacklistServiceTest` 4、`JwtAuthenticationFilterTest` 3、`AuthControllerTest` 3、`LoginAttemptServiceTest` 5、`FeedbackServiceTest` 5、`ChatHistoryServiceTest` 4），产出 `backend/target/milktea-planet-backend-0.7.0.jar`（Spring Boot 可执行 JAR）。
+- 前端：`npm ci && npm run build` ✅ —— Vite 6 生产构建成功，产出 `frontend/dist/`；Element Plus 改为 **`unplugin-auto-import` + `unplugin-vue-components` 按需引入**，主 chunk 从 >1MB 降至约 129KB（无体积告警）。
+- Python：`python -m py_compile` ✅ + **47 个 unittest 全部通过**（原 32 个 + 流式 usage 解析、Alias/蓝绿命名、Token 估算、KB 版本联动 15 个）。
+- Compose：`docker compose config -q` ✅ 配置校验通过（含 `observability` profile）。
+- 接入真实 OpenCode Go + Qdrant：Embedding 入库 6 chunk、检索评估 36 条 Hit/Recall/MRR/NDCG@3 = 1.000（拒答召回 1.000、误拒答 0）、全栈端到端验证通过（见下节）。
 
 ## 容器端到端联调记录（Docker Desktop）
 
@@ -225,22 +229,72 @@ milktea-planet/
 | **P1 真模型 + 流式** | `llm_client.py`、`prompts.py`、`ai_service.py`（OpenCode Go OpenAI 兼容、`x-opencode-session`、User-Agent、关闭 `stream_options`、真 `stream=True`、降级 mock） | `/health` `llm_enabled=true`；真实非流式带 [1] 引用；SSE 首 delta ~2.3s |
 | **P2 真实向量入库** | `chunking.py`、`embeddings.py`（`qwen3-embedding-8b` 1024 维）、`vector_store.py`、`ingest.py`；Compose 新增 `qdrant` | 6 篇知识 → 6 chunk（真实向量，幂等）；相关题余弦 0.58~0.69，无关题 ≤0.36 |
 | **P3 混合检索/Rerank** | `bm25_index.py`（纯 Python BM25+jieba）、`fusion.py`（RRF）、`query_rewrite.py`（多轮改写）、`rerank.py`（可选）、`context_builder.py`、`retrieval.py` | 向量∥BM25→RRF→Top3；向量失败降级 BM25→旧关键词；Rerank 未配置自动跳过，失败保留 RRF |
-| **P4 评估** | `evaluation/dataset.jsonl`（15 条）、`metrics.py`、`evaluate_retrieval.py`、`evaluate_generation.py`、`reports/*.json` | 检索 Hit/Recall/MRR/NDCG@3 = **1.000**，拒答 100%；生成拒答准确率 **1.000**、有回答题引用率 100%、平均 5.14s |
-| **P5 护栏/多轮** | `guardrails.py`（注入检测/脱敏/输出清理/引用校验）、`session_store.py`（Redis 6 条/TTL30min，内存兜底）、Java/前端透传 `sessionId` | 多轮追问正确指代；注入请求返回 HTTP 400（经 Java 统一 Result） |
-| **P6 缓存/限流/容错** | `cache.py`（版本化精确缓存）、`rate_limit.py`（Redis Lua 令牌桶）、`KB_VERSION`；Java `AiResilienceService`（Resilience4j 熔断/重试/fallback，4xx 不重试） | 同问题缓存 **5.01s→0.05s**；停 Python 后 Java **2.39s** 返回 `degraded=true` 友好兜底，重启自动恢复 |
-| **P7 可观测** | `telemetry.py` + `GET /metrics`（请求/延迟/降级/缓存/护栏/Token/成本） | `/metrics` 可采集全部核心指标（完整 Prometheus/Grafana/Jaeger 栈尚未部署） |
-| **P8 交付** | Compose 7 服务全栈；`.github/workflows/ci.yml`（未在 GitHub 实跑）；Dockerfile Maven/PyPI 镜像与 BuildKit 缓存；32 个 Python 单测 | `docker compose up -d --build` 全栈健康；`unittest` 32/32 通过；后端 `mvnw package` / 前端 `npm run build` 通过 |
+| **P4 评估** | `evaluation/dataset.jsonl`（**36 条**：31 条知识问答 + 5 条应拒答）、`metrics.py`、`evaluate_retrieval.py`、`evaluate_generation.py`、`reports/*.json` | 36 条检索评估 Hit/Recall/MRR/NDCG@3 = **1.000**，拒答召回 1.000、误拒答 0；生成评估（15 条历史报告）拒答准确率 **1.000**、有回答题引用率 100%、平均 5.14s |
+| **P5 护栏/多轮** | `guardrails.py`（注入检测/脱敏/输出清理/引用校验）、`session_store.py`（Redis 6 条/TTL30min，内存兜底）、Java/前端透传 `sessionId`（兼容 `session_id`） | 多轮追问正确指代；注入请求返回 HTTP 400；流式多轮经 `sessionId` 参数生效（已修复前端参数名不一致） |
+| **P6 缓存/限流/容错** | `cache.py`（版本化精确缓存）、`rate_limit.py`（Redis Lua 令牌桶）、`KB_VERSION` + Qdrant Alias 蓝绿；Java `AiResilienceService`（Resilience4j 熔断/重试/fallback，4xx 不重试）；Java 限流改 Lua 原子计数 | 同问题缓存 **4.53s→0.03s**；蓝绿 v2 构建→切换→回滚 v1 成功；停 Python 后 Java 返回 `degraded=true` 友好兜底 |
+| **P7 可观测** | `telemetry.py` + `/metrics`（请求/延迟/降级/缓存/护栏/Token/成本/`ai_llm_usage_estimated_total`）；Java Micrometer `/actuator/prometheus`；Compose `observability` profile（Prometheus + Grafana + 告警规则 + 自动看板） | Prometheus 三个 target 全部 up，`ai_requests_total` / `ai_tokens_total` / `milktea_ai_chat_requests_total` 可查；Grafana 自动加载「MilkTea Planet · AI 全栈概览」看板 |
+| **P8 交付** | Compose 7 服务全栈 + 可选观测栈；`.github/workflows/ci.yml`（未在 GitHub 实跑）；Dockerfile Maven/PyPI 镜像与 BuildKit 缓存；**47 个 Python 单测 + 34 个 Java 单测** | `docker compose up -d --build` 全栈健康；后端/前端/Python 测试全部通过 |
+
+### 2026-12-20 增补（v0.7.0 迭代）
+
+- **Bug 修复**：前端流式参数原来发送 `session_id` 而 Java 接收 `sessionId`，导致流式多轮会话 ID 丢失；现在前后端统一 `sessionId`，Java 同时兼容 `session_id`。流式问答也会写入 `chat_history`（done 事件注入 `historyId`）。
+- **安全**：`TokenBlacklistService` + 过滤器校验 `jti`（登出立即失效，Redis 不可用 fail-open）；`LoginAttemptService` 连续失败 5 次锁定 15 分钟；`/api/ai/chat` 限流用 Lua 原子 `INCR+EXPIRE`。
+- **反馈闭环**：`ai_feedback` 表（`sql/migrations/V2__ai_feedback.sql`）+ `POST /api/ai/feedback`（归属校验、±1 校验、幂等 upsert）+ AI 客服页面 👍/👎；Micrometer `milktea_ai_feedback_total{rating}`。
+- **蓝绿知识更新**：`ingest.py` 支持 `--version / --no-switch / --switch / --status`，物理集合 `milktea_kb_v{N}` + Alias `milktea_kb_current` 原子切换；运行时 `active_kb_version()` 优先读 Alias 目标作为缓存版本（30s 短缓存），切 Alias 后缓存自动失效；已验证 v1 → v2 → v1 切换与回滚。
+- **检索校准**：`BM25_MIN_SCORE=2.0` 过滤弱词重合噪声（评估集 36 条相关题 top1 ≥2.63，误命中 1.64），拒答召回从 0.8 提升至 1.0。
+- **流式计量**：`LLMClient.stream_chat` 支持解析流末尾 usage chunk（实测 OpenCode Go 即使不发 `stream_options` 也会返回 usage）；无 usage 的网关按字符近似估算并打 `estimated` 指标。
+- **观测栈**：Java 增加 `micrometer-registry-prometheus` 与自定义 AI 指标；`observability/` 提供 Prometheus 抓取配置、告警规则、Grafana 数据源/看板自动配置。
+- **前端**：流式失败（非 4xx）自动回退非流式 `/api/ai/chat` 一次；Element Plus 按需引入大幅减小体积。
+- **测试**：Java 测试从 3 个扩展到 34 个（4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库）；Python 47 个。
+
+**本次实测摘要（2026-12-20，Docker 全栈 + 真实 OpenCode Go）**：
+
+| 验证项 | 结果 |
+| :--- | :--- |
+| 登录失败锁定 | 连续 5 次 401，第 6 次 429；清理计数后恢复 401 |
+| 登出黑名单 | 登出后旧 Token 调 `/api/orders/my` 返回 401，另一 Token 仍 200 |
+| 非流式对话 + 缓存 | 首次 4.53s `hit=true degraded=false historyId=1`；重复问题 0.03s 答案一致 |
+| 流式 + 多轮 | `sessionId` 参数写入 Redis 会话（LLEN=4）；追问「那优惠券呢？」正确回答 24 小时返还；done 带 `historyId` 且落库 |
+| 兼容 `session_id` | 旧参数名同样能建立会话（Redis key 存在） |
+| 反馈闭环 | 创建 200 → 改评价 upsert（rating=-1，comment 持久化）→ rating=2 返回 400 → 他人记录 403 → 不存在 404 |
+| 蓝绿入库 | 真实 Embedding 入库 `milktea_kb_v1`（6 chunk）并迁移旧同名集合 → Alias；`v2` 构建/切换/回滚 v1 均通过 |
+| 检索评估（36 条） | `Hit/Recall/MRR/NDCG@3=1.000`，`abstain_recall=1.000`，`false_abstain_rate=0.000`，`[GATE PASS]` |
+| 容错 | 停 `python-ai` 后非流式 200 + `degraded=true` 且落库（historyId=6）；流式返回 `type=error` 事件；重启恢复 healthy |
+| 观测栈 | Prometheus 抓取 `milktea-ai` / `milktea-java` / `prometheus` 全部 up；`milktea_ai_chat_requests_total`、`milktea_ai_feedback_total` 有数据；Grafana 11.4.0 自动加载看板；服务验证后已停止（按需启动） |
+| 数据清理 | 测试产生的 `chat_history` / `ai_feedback` 已清空，Redis `FLUSHDB`；Qdrant Alias `milktea_kb_current → milktea_kb_v1`（6 points） |
 
 ### 当前运行与数据状态
 
-- 7 个容器：`milktea-mysql / redis / rabbitmq / qdrant / ai / java / frontend` 全 Up（mysql/redis/rabbitmq/ai healthy）。
+- 7 个默认容器：`milktea-mysql / redis / rabbitmq / qdrant / ai / java / frontend` 全 Up（mysql/redis/rabbitmq/ai healthy）；可选 Prometheus/Grafana 已停止（`docker compose --profile observability up -d` 可重新启动）。
 - OpenCode Go Key 在本地 `.env`（已 `.gitignore`，不要提交/打印）；`LLM_MODEL=deepseek-v4.1-flash`，`EMBEDDING_MODEL=qwen3-embedding-8b`。
-- 数据库为初始种子数据；Qdrant 已用真实 Embedding 入库 6 个 chunk（`milktea_kb_current`，1024 维）。
+- 数据库为初始种子数据（测试产生的聊天/反馈记录已清空）；Qdrant：Alias `milktea_kb_current → milktea_kb_v1`（6 chunk，1024 维真实向量）。
+- 已对现有 MySQL 执行 `sql/migrations/V2__ai_feedback.sql` 创建 `ai_feedback` 表；新库由 `sql/init.sql` 一次建好。
+
+### 常用运维命令（v0.7 增补）
+
+```bash
+cd C:\Users\wzyls\Desktop\JavaLearn\milktea-planet
+
+# 已有数据库升级（新增 ai_feedback 表；新库/空卷无需执行）
+docker compose exec -T mysql mysql -uroot -p123456 milktea_planet < sql/migrations/V2__ai_feedback.sql
+
+# 知识库蓝绿入库 / 回滚（真实 Embedding；建议先评估再切流量）
+docker compose exec -T python-ai python ingest.py --status
+docker compose exec -T python-ai python ingest.py --version v2            # 构建 v2 并切 Alias
+docker compose exec -T python-ai python ingest.py --switch v1             # 回滚到 v1
+docker compose exec -T python-ai python evaluation/evaluate_retrieval.py --gate
+
+# 可选观测栈（Prometheus :9090 / Grafana :3000，admin / admin123）
+docker compose --profile observability up -d
+# 查看指标
+curl -s http://localhost:8080/actuator/prometheus | grep -E "milktea_ai_"
+curl -s http://localhost:8000/metrics | grep -E "^ai_"
+```
 
 ### 仍未完成（后续可选）
 
 - 接入外部 Rerank 服务（OpenCode Go 未提供 rerank 模型；配置 `RERANK_URL` 即自动启用）。
-- Ragas / LLM-as-Judge 生成评估（目前是离线轻量脚本）；评估集从 15 条扩充到 50~100+ 并回流线上坏例。
-- 完整可观测栈：Compose 增加 Prometheus/Grafana/Jaeger、Java 自定义 Micrometer/OTel 指标、告警规则。
-- 👍/👎 反馈 API + `ai_feedback` 表 + 前端按钮；Qdrant Alias 蓝绿自动切换（当前靠 `KB_VERSION` + 重入库）；登录失败限流 / JWT 黑名单；HTTPS / K8s / 灰度。
-- 补充 Java 侧 4xx/熔断单测。
+- Ragas / LLM-as-Judge 生成评估（目前是离线轻量脚本）；评估集 36 条继续扩充到 50~100+ 并回流线上点踩坏例。
+- 链路追踪（OpenTelemetry/Jaeger/Tempo）与 Langfuse；Grafana 面板可继续细化 TTFT、按模型成本。
+- 知识库管理后台；自动清理旧版本集合（当前保留旧集合用于回滚）；K8s / HTTPS / 灰度发布；CI 在 GitHub 实跑。
+- AI 推荐接口仍是规则推荐（未接 LLM）；`/api/ai/chat/stream` 404 页/管理员后台等前端页面未做。

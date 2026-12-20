@@ -1,5 +1,4 @@
 import axios from 'axios'
-import { ElMessage } from 'element-plus'
 import { getToken, clearToken } from '@/utils/token'
 
 const STATUS_MESSAGE = {

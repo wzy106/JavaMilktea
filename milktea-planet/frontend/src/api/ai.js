@@ -3,11 +3,19 @@ import { getToken, clearToken } from '@/utils/token'
 
 export const recommend = (data) => http.post('/ai/recommend', data)
 export const askAi = (data) => http.post('/ai/chat', data)
+export const submitFeedback = (data) => http.post('/ai/feedback', data)
+
+function makeStreamError(message, status) {
+  const err = new Error(message)
+  if (status) err.status = status
+  return err
+}
 
 /**
  * 流式调用 AI 客服：SSE over fetch（可自定义 Authorization Header + AbortController）
  * @param {Object} options
  * @param {string} options.question
+ * @param {string} [options.sessionId]
  * @param {AbortSignal} [options.signal]
  * @param {(chunk: string) => void} [options.onDelta]
  * @param {(payload: object|null, aborted: boolean) => void} [options.onDone]
@@ -18,9 +26,9 @@ export async function askAiStream({ question, sessionId, signal, onDelta, onDone
   const token = getToken()
 
   try {
-    const resp = await fetch(
-      `${base}/ai/chat/stream?question=${encodeURIComponent(question)}${sessionId ? `&session_id=${encodeURIComponent(sessionId)}` : ''}`,
-      {
+    // 参数名与 Java 网关 / Python 服务保持一致：sessionId（Java 同时兼容旧名 session_id）
+    const query = `question=${encodeURIComponent(question)}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ''}`
+    const resp = await fetch(`${base}/ai/chat/stream?${query}`, {
         method: 'GET',
         headers: {
           Accept: 'text/event-stream',
@@ -45,7 +53,7 @@ export async function askAiStream({ question, sessionId, signal, onDelta, onDone
           window.location.href = `/login?redirect=${encodeURIComponent(current)}`
         }
       }
-      throw new Error(message)
+      throw makeStreamError(message, resp.status)
     }
     if (!resp.body) throw new Error('当前浏览器不支持流式读取')
 
@@ -69,7 +77,8 @@ export async function askAiStream({ question, sessionId, signal, onDelta, onDone
         onDone?.(payload, false)
       } else if (payload.type === 'error') {
         finished = true
-        onError?.(new Error(payload.message || 'AI 服务异常'))
+        // 流内错误（非 4xx）：交给上层决定是否回退非流式
+        onError?.(makeStreamError(payload.message || 'AI 服务异常', 502))
       }
     }
 

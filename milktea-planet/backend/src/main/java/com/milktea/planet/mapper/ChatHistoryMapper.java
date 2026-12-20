@@ -11,5 +11,7 @@ public interface ChatHistoryMapper {
 
     int insert(ChatHistory chatHistory);
 
+    ChatHistory selectById(@Param("id") Long id);
+
     List<ChatHistory> selectByMemberId(@Param("memberId") Long memberId);
 }

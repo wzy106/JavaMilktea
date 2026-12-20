@@ -99,10 +99,12 @@ services:
       QDRANT_COLLECTION: ${QDRANT_COLLECTION:-milktea_kb_current}
       REDIS_URL: redis://redis:6379/0
       KB_VERSION: ${KB_VERSION:-v1}
+      KB_VERSION_CACHE_TTL_SECONDS: ${KB_VERSION_CACHE_TTL_SECONDS:-30}
       AI_RATE_USER_PER_MINUTE: ${AI_RATE_USER_PER_MINUTE:-20}
       AI_RATE_GLOBAL_CAPACITY: ${AI_RATE_GLOBAL_CAPACITY:-40}
       AI_RATE_GLOBAL_PER_SECOND: ${AI_RATE_GLOBAL_PER_SECOND:-20}
       VECTOR_MIN_SCORE: ${VECTOR_MIN_SCORE:-0.40}
+      BM25_MIN_SCORE: ${BM25_MIN_SCORE:-2.0}
       RERANK_URL: ${RERANK_URL:-}
       RERANK_API_KEY: ${RERANK_API_KEY:-}
       RERANK_MODEL: ${RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
@@ -167,8 +169,46 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  # ==================== 可选观测栈（第 35 课） ====================
+  # 启用：docker compose --profile observability up -d
+  # Prometheus http://localhost:9090 ；Grafana http://localhost:3000（admin / admin123）
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    profiles: ["observability"]
+    container_name: milktea-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    profiles: ["observability"]
+    container_name: milktea-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin123}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
 volumes:
   mysql-data:
   redis-data:
   rabbitmq-data:
   qdrant-data:
+  prometheus-data:
+  grafana-data:

@@ -205,8 +205,13 @@ class LLMClient:
         raise last_error or LLMError("LLM 调用失败")
 
     # ---------------- 流式 ----------------
-    async def stream_chat(self, messages: list[dict], *, session_id: str | None = None) -> AsyncIterator[str]:
-        """逐块 yield 文本增量。异常：LLMError；取消：asyncio.CancelledError 向上传播。"""
+    async def stream_chat(self, messages: list[dict], *, session_id: str | None = None,
+                          usage_out: LLMUsage | None = None) -> AsyncIterator[str]:
+        """逐块 yield 文本增量。异常：LLMError；取消：asyncio.CancelledError 向上传播。
+
+        usage_out：可选输出参数；若网关在流末尾返回 usage chunk（stream_options.include_usage），
+        会把 prompt/completion tokens 写入该对象（OpenCode Go 不支持流式 usage 时保持为 0）。
+        """
         if not self.config.enabled:
             raise LLMError("LLM 未配置", retryable=False)
 
@@ -235,6 +240,12 @@ class LLMClient:
                             chunk = json.loads(payload)
                         except json.JSONDecodeError:
                             continue
+                        usage = chunk.get("usage")
+                        if isinstance(usage, dict) and usage_out is not None:
+                            usage_out.prompt_tokens = int(
+                                usage.get("prompt_tokens") or usage_out.prompt_tokens or 0)
+                            usage_out.completion_tokens = int(
+                                usage.get("completion_tokens") or usage_out.completion_tokens or 0)
                         choices = chunk.get("choices") or []
                         if not choices:
                             continue

@@ -9,6 +9,12 @@
         VALUES (#{memberId}, #{question}, #{answer}, #{hit}, #{degraded}, #{latencyMs})
     </insert>
 
+    <select id="selectById" resultType="ChatHistory">
+        SELECT id, member_id, question, answer, hit, degraded, latency_ms, created_at
+        FROM chat_history
+        WHERE id = #{id}
+    </select>
+
     <select id="selectByMemberId" resultType="ChatHistory">
         SELECT id, member_id, question, answer, hit, degraded, latency_ms, created_at
         FROM chat_history

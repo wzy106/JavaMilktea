@@ -66,7 +66,8 @@ class HybridRetriever:
                  bm25: Bm25Index, reranker: Reranker | None = None,
                  vector_top_k: int | None = None, bm25_top_k: int | None = None,
                  candidate_limit: int | None = None, top_n: int | None = None,
-                 vector_min_score: float | None = None, rerank_min_score: float | None = None,
+                 vector_min_score: float | None = None, bm25_min_score: float | None = None,
+                 rerank_min_score: float | None = None,
                  max_context_chars: int | None = None):
         self.embedder = embedder
         self.vector_store = vector_store
@@ -78,6 +79,9 @@ class HybridRetriever:
         self.top_n = top_n or int(os.getenv("RERANK_TOP_N", "3"))
         # Cosine 阈值（用 qwen3-embedding-8b 实测：相关问题通常 >0.55，无关 <0.36）
         self.vector_min_score = vector_min_score if vector_min_score is not None else _env_float("VECTOR_MIN_SCORE", 0.40)
+        # BM25 绝对分阈值（小语料校准）：过滤仅由“一张/去”等停用词弱重合触发的噪声命中；
+        # 评估集 36 条中相关题 top1 ≥2.63，误命中题 1.64。换语料/分词后应用评估集重新校准。
+        self.bm25_min_score = bm25_min_score if bm25_min_score is not None else _env_float("BM25_MIN_SCORE", 2.0)
         # Cross-Encoder 阈值随模型不同，仅在 Rerank 启用时生效；按评估集校准
         self.rerank_min_score = rerank_min_score if rerank_min_score is not None else _env_float("RERANK_MIN_SCORE", 0.25)
         self.max_context_chars = max_context_chars or int(os.getenv("CONTEXT_MAX_CHARS", "2400"))
@@ -117,7 +121,7 @@ class HybridRetriever:
             degraded = True
             stage = stage or "bm25"
         else:
-            bm25_hits = bm25_res
+            bm25_hits = [h for h in bm25_res if h.score >= self.bm25_min_score]
 
         candidates = rrf_fuse(vector_hits, bm25_hits, k=60)[: self.candidate_limit]
         if not candidates:

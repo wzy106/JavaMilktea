@@ -64,6 +64,23 @@ ai:
     base-url: ${AI_SERVICE_BASE_URL:http://localhost:8000}
     read-timeout-seconds: 10
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus    # 仅暴露必要端点；生产建议把 /actuator/prometheus 限制在内网或独立管理端口
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: milktea-planet-backend
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+
 logging:
   level:
     root: INFO

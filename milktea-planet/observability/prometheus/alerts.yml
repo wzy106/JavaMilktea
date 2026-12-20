@@ -1,0 +1,29 @@
+groups:
+  - name: milktea-ai-alerts
+    rules:
+      - alert: MilkTeaAiHighErrorRate
+        expr: sum(rate(ai_requests_total{status="error"}[5m])) / clamp_min(sum(rate(ai_requests_total[5m])), 1) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AI 服务错误率超过 5%"
+          description: "最近 5 分钟 AI 服务错误请求占比 > 5%，请检查 python-ai 日志与下游 LLM/Qdrant。"
+
+      - alert: MilkTeaAiDegradedSpike
+        expr: sum(rate(ai_degraded_total[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AI 服务降级率升高"
+          description: "最近 5 分钟降级响应速率 > 0.1/s，检查 LLM Key/额度、Qdrant 与 Rerank 健康状态。"
+
+      - alert: MilkTeaTargetDown
+        expr: up{job=~"milktea-.*"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MilkTea 监控目标不可达：{{ $labels.job }}"
+          description: "Prometheus 连续 1 分钟抓取 {{ $labels.instance }} 失败。"

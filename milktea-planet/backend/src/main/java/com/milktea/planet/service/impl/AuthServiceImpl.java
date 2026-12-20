@@ -9,6 +9,7 @@ import com.milktea.planet.exception.BusinessException;
 import com.milktea.planet.mapper.MemberMapper;
 import com.milktea.planet.security.JwtUtils;
 import com.milktea.planet.service.AuthService;
+import com.milktea.planet.service.LoginAttemptService;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,11 +20,14 @@ public class AuthServiceImpl implements AuthService {
     private final MemberMapper memberMapper;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtils jwtUtils;
+    private final LoginAttemptService loginAttemptService;
 
-    public AuthServiceImpl(MemberMapper memberMapper, PasswordEncoder passwordEncoder, JwtUtils jwtUtils) {
+    public AuthServiceImpl(MemberMapper memberMapper, PasswordEncoder passwordEncoder, JwtUtils jwtUtils,
+                           LoginAttemptService loginAttemptService) {
         this.memberMapper = memberMapper;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtils = jwtUtils;
+        this.loginAttemptService = loginAttemptService;
     }
 
     @Override
@@ -43,10 +47,14 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public LoginResponse login(LoginRequest request) {
-        Member member = memberMapper.selectByPhone(request.phone());
+        String phone = request.phone();
+        loginAttemptService.checkNotLocked(phone);
+        Member member = memberMapper.selectByPhone(phone);
         if (member == null || !passwordEncoder.matches(request.password(), member.getPasswordHash())) {
+            loginAttemptService.recordFailure(phone);
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "手机号或密码错误");
         }
+        loginAttemptService.reset(phone);
         String token = jwtUtils.generateToken(member.getId(), member.getRole());
         return new LoginResponse(token, member.getId(), member.getName(), member.getRole());
     }

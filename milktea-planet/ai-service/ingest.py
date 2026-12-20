@@ -1,23 +1,25 @@
 """
-知识入库 Pipeline（P2）：
-读取门店知识文档 → 清洗/分块 → 批量 Embedding → 按 doc_id 删旧块 → upsert 到 Qdrant。
+知识入库 Pipeline（P2 + 第 32 课蓝绿 Alias）：
+读取门店知识文档 → 清洗/分块 → 批量 Embedding → 写入版本化物理集合（milktea_kb_v{N}）
+→ 校验 points_count → 原子切换 Alias（milktea_kb_current）→ 旧集合保留用于回滚。
 
-用法：
-  cd ai-service
-  # 使用真实 Embedding（推荐生产）
-  EMBEDDING_BASE_URL=https://api.siliconflow.cn/v1 EMBEDDING_API_KEY=sk-xxx EMBEDDING_MODEL=BAAI/bge-m3 \
-  QDRANT_URL=http://localhost:6333 python ingest.py
-  # 未配置 Embedding 时使用确定性伪向量（仅验证流程；检索语义质量无意义）
-  QDRANT_URL=http://localhost:6333 python ingest.py
+常用命令（在 ai-service/ 下）：
+  python ingest.py --dry-run                 # 只看分块结果，不访问服务
+  python ingest.py --version v2              # 蓝绿：写入 milktea_kb_v2，成功后切换 Alias 并生效
+  python ingest.py --version v2 --no-switch  # 只构建，不切流量（验证后再 --switch v2）
+  python ingest.py --status                  # 查看 Alias 指向与各集合 points_count
+  python ingest.py --switch v1               # 一键回滚/切换到 milktea_kb_v1
+  python ingest.py --collection custom_name  # 显式指定物理集合名（高级用法）
 
-注意：向量集合维度必须与 EMBEDDING_DIMENSION 一致（默认 1024，适合 bge-m3）。
-换 Embedding 模型请换新集合名（如 milktea_kb_v1 → v2）重建并验证后再切流量。
+Embedding 配置：EMBEDDING_*（留空 api_key 时复用 LLM_API_KEY）；未配置时使用确定性伪向量（仅验证流程）。
+换 Embedding 模型请用新版本号构建并跑评估后再切流量；不要直接改写正在服务的物理集合。
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 from datetime import datetime, timezone
 
 from chunking import chunk_id, chunk_markdown, content_version
@@ -36,9 +38,20 @@ def _as_doc(doc: dict, *, visibility: str = "public", content: str | None = None
     }
 
 
+def physical_collection_name(alias: str, version: str) -> str:
+    """由 Alias 与知识库版本号推导物理集合名：milktea_kb_current + v2 -> milktea_kb_v2。"""
+    alias = (alias or "").strip()
+    version = (version or "").strip()
+    if not version:
+        raise ValueError("version 不能为空")
+    if alias.endswith("_current"):
+        return f"{alias[:-len('_current')]}_{version}"
+    return f"{alias}_{version}"
+
+
 async def ingest_documents(docs: list[dict], *, store: QdrantVectorStore, embedder: EmbeddingClient,
                            verbose: bool = True) -> int:
-    await store.ensure_collection()
+    await store.ensure_collection(collection_name=store.collection)
     total = 0
     for doc in docs:
         doc_id = doc["id"]
@@ -74,7 +87,7 @@ async def ingest_documents(docs: list[dict], *, store: QdrantVectorStore, embedd
                 },
             })
 
-        # 先删旧文档块，再写新块（幂等增量；大规模生产升级为蓝绿集合 + Alias，见笔记第 32 课）
+        # 同一物理集合内按 doc_id 删旧写新（幂等）；跨版本升级走新物理集合 + Alias 蓝绿切换
         await store.delete_by_doc(doc_id)
         await store.upsert(points)
         total += len(points)
@@ -84,11 +97,71 @@ async def ingest_documents(docs: list[dict], *, store: QdrantVectorStore, embedd
     return total
 
 
+async def switch_alias_to(alias: str, target: str) -> None:
+    """原子切换 Alias → 物理集合；若旧的物理集合恰好占用了 Alias 同名（v0.7.0 旧部署），先删除它。"""
+    store = QdrantVectorStore(collection=alias)
+    try:
+        collections = await store.list_collections()
+        aliases = await store.get_aliases()
+        if target not in collections:
+            raise RuntimeError(f"目标物理集合 {target} 不存在，无法切换 Alias")
+        if alias in collections and alias not in aliases:
+            print(f"[ingest] 检测到旧版同名物理集合 {alias}（非 Alias），删除后创建 Alias → {target}")
+            await store.delete_collection(alias)
+        await store.switch_alias(alias, target)
+        current = await store.get_alias_target(alias)
+        if current != target:
+            raise RuntimeError(f"Alias 切换校验失败：期望 {target}，实际 {current}")
+        print(f"[ingest] Alias 已切换：{alias} -> {target}")
+    finally:
+        await store.aclose()
+
+
+async def print_status(alias: str) -> None:
+    store = QdrantVectorStore(collection=alias)
+    try:
+        aliases = await store.get_aliases()
+        collections = await store.list_collections()
+        target = aliases.get(alias)
+        print(f"[status] alias={alias} -> {target or '(未设置，当前可能仍是同名物理集合)'}")
+        for name in sorted(collections):
+            try:
+                count = await store.count(collection_name=name)
+            except Exception as e:
+                count = f"error: {e}"
+            mark = " *" if name == target or (target is None and name == alias) else ""
+            print(f"[status]   collection={name} points_count={count}{mark}")
+    finally:
+        await store.aclose()
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser(description="Inspect / ingest MilkTea Planet knowledge base into Qdrant")
     parser.add_argument("--dry-run", action="store_true", help="只展示分块结果，不访问任何服务")
-    parser.add_argument("--limit", type=int, default=0, help="只处理前 N 篇文档（调试用）")
+    parser.add_argument("--limit", type=int, default=0, help="只处理前 N 篇文档（调试用；不会切换 Alias）")
+    parser.add_argument("--version", default=None,
+                        help="知识库版本号（默认取 KB_VERSION 或 v1），用于命名物理集合 <base>_<version>")
+    parser.add_argument("--alias", default=None,
+                        help="别名/逻辑集合名（默认取 QDRANT_COLLECTION，即 milktea_kb_current）")
+    parser.add_argument("--collection", default=None, help="显式指定物理集合名（覆盖 <base>_<version>）")
+    parser.add_argument("--no-switch", action="store_true", help="只构建新集合，不切换 Alias")
+    parser.add_argument("--switch", metavar="VERSION", default=None,
+                        help="不重新入库，仅把 Alias 切换到指定版本对应的物理集合（如 --switch v1 回滚）")
+    parser.add_argument("--status", action="store_true", help="查看 Alias 指向与各集合 points_count")
     args = parser.parse_args()
+
+    alias = (args.alias or os.getenv("QDRANT_COLLECTION", "milktea_kb_current")).strip()
+    version = (args.version or os.getenv("KB_VERSION", "v1") or "v1").strip()
+    physical = args.collection or physical_collection_name(alias, version)
+
+    if args.status:
+        await print_status(alias)
+        return
+
+    if args.switch:
+        target = physical_collection_name(alias, args.switch)
+        await switch_alias_to(alias, target)
+        return
 
     docs = [_as_doc(d) for d in KNOWLEDGE_BASE]
     if args.limit > 0:
@@ -103,14 +176,25 @@ async def main() -> None:
         return
 
     embedder = EmbeddingClient()
-    store = QdrantVectorStore(dimension=embedder.config.dimension)
+    store = QdrantVectorStore(collection=physical, dimension=embedder.config.dimension)
     try:
         if not embedder.config.enabled:
             print("[WARN] Embedding 未配置（EMBEDDING_BASE_URL / EMBEDDING_API_KEY 为空），"
                   "使用确定性伪向量，仅用于验证入库流程")
         total = await ingest_documents(docs, store=store, embedder=embedder)
-        points = await store.count()
-        print(f"[ingest] 完成：写入 {total} 个 chunk -> collection={store.collection}，当前 points_count={points}")
+        points = await store.count(collection_name=physical)
+        print(f"[ingest] 完成：写入 {total} 个 chunk -> collection={physical}，当前 points_count={points}")
+        if points == 0:
+            raise RuntimeError(f"物理集合 {physical} 为空，拒绝切换 Alias")
+
+        if args.limit > 0:
+            print("[ingest] --limit 调试模式：跳过 Alias 切换")
+            return
+        if args.no_switch:
+            print(f"[ingest] --no-switch：未切换 Alias；验证后执行 python ingest.py --switch {version}")
+            return
+        await switch_alias_to(alias, physical)
+        print(f"[ingest] 完成蓝绿切换：{alias} -> {physical}；回滚可执行 python ingest.py --switch <旧版本>")
     finally:
         await store.aclose()
         await embedder.aclose()

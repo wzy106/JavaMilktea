@@ -1,6 +1,6 @@
 """
 轻量可观测指标（P7）：Prometheus 指标（/metrics 暴露）。
-- HTTP 请求量/延迟、降级、缓存命中、护栏拦截、LLM Token/成本
+- HTTP 请求量/延迟、降级、缓存命中、护栏拦截、LLM Token/成本（含流式近似估算标记）
 """
 
 from __future__ import annotations
@@ -19,6 +19,9 @@ AI_GUARDRAIL = Counter("ai_guardrail_blocked_total", "Guardrail blocked requests
 AI_CACHE_LOOKUPS = Counter("ai_cache_lookups_total", "Answer cache lookups", ["result"])
 AI_TOKENS = Counter("ai_tokens_total", "LLM tokens", ["model", "type"])
 AI_LLM_COST_CENTS = Counter("ai_llm_cost_cents_total", "Estimated LLM cost (cents)", ["model"])
+# 流式未返回 usage 时用字符数近似估算，单独打标便于回溯（避免与真实 usage 混淆）
+AI_LLM_USAGE_ESTIMATED = Counter(
+    "ai_llm_usage_estimated_total", "LLM tokens estimated from text (stream without usage)", ["model", "type"])
 
 # 估算单价（分/1K token）。按模型元数据/账单校准：deepseek-v4.1-flash = $0.15 输入 / $0.6 输出 每 1M
 MODEL_PRICE_CENTS_PER_1K = {
@@ -26,16 +29,32 @@ MODEL_PRICE_CENTS_PER_1K = {
 }
 
 
+def estimate_tokens(text: str) -> int:
+    """粗略 Token 估算：CJK/全角字符 ≈ 1 token/字，其余 ASCII 字符 ≈ 1 token/4 字符。
+    仅用于流式无 usage 时的成本趋势观测，不等同于模型分词器精确计数。"""
+    if not text:
+        return 0
+    cjk = sum(1 for ch in text if ord(ch) > 0x2E80)
+    other = len(text) - cjk
+    return max(1, int(round(cjk * 1.0 + other / 4.0)))
+
+
 def record_request(endpoint: str, status: str, started_at: float) -> None:
     AI_REQUESTS.labels(endpoint=endpoint, status=status).inc()
     AI_REQUEST_LATENCY.labels(endpoint=endpoint).observe(max(0.0, time.time() - started_at))
 
 
-def record_llm_usage(model: str, prompt_tokens: int, completion_tokens: int) -> None:
+def record_llm_usage(model: str, prompt_tokens: int, completion_tokens: int, *,
+                     estimated: bool = False) -> None:
     if prompt_tokens:
         AI_TOKENS.labels(model=model, type="prompt").inc(prompt_tokens)
     if completion_tokens:
         AI_TOKENS.labels(model=model, type="completion").inc(completion_tokens)
+    if estimated:
+        if prompt_tokens:
+            AI_LLM_USAGE_ESTIMATED.labels(model=model, type="prompt").inc(prompt_tokens)
+        if completion_tokens:
+            AI_LLM_USAGE_ESTIMATED.labels(model=model, type="completion").inc(completion_tokens)
     price = MODEL_PRICE_CENTS_PER_1K.get(model)
     if price:
         AI_LLM_COST_CENTS.labels(model=model).inc(

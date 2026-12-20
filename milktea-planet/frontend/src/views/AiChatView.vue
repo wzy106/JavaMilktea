@@ -1,7 +1,6 @@
 <script setup>
 import { nextTick, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import { askAiStream } from '@/api/ai'
+import { askAi, askAiStream, submitFeedback } from '@/api/ai'
 import { renderMarkdown } from '@/utils/markdown'
 
 const question = ref('')
@@ -15,6 +14,8 @@ const messages = ref([
     sources: [],
     degraded: false,
     streaming: false,
+    historyId: null,
+    feedback: 0,
   },
 ])
 
@@ -48,22 +49,73 @@ async function send() {
     return
   }
 
-  messages.value.push({ id: nextId++, role: 'user', content: q, sources: [], degraded: false, streaming: false })
+  messages.value.push({
+    id: nextId++, role: 'user', content: q, sources: [], degraded: false, streaming: false,
+    historyId: null, feedback: 0,
+  })
 
   const aiMsg = reactive({
     id: nextId++,
     role: 'assistant',
+    question: q,
     content: '',
     sources: [],
     degraded: false,
     hit: true,
     streaming: true,
+    historyId: null,
+    feedback: 0,
+    feedbackSending: false,
+    usedFallback: false,
   })
   messages.value.push(aiMsg)
 
   question.value = ''
   sending.value = true
   scrollToBottom()
+
+  let finalized = false
+  const finalize = () => {
+    aiMsg.streaming = false
+    sending.value = false
+    controller = null
+    scrollToBottom()
+  }
+  const fail = (e) => {
+    if (finalized) return
+    finalized = true
+    if (!aiMsg.content) {
+      aiMsg.content = '抱歉，智能客服暂时开小差了，请稍后再试，或联系人工客服 400-000-1234。'
+    }
+    finalize()
+    if (!e?.handled) {
+      ElMessage.error(e?.message || 'AI 服务异常')
+    }
+  }
+
+  // 流式失败/中断时自动回退非流式一次（第 32 课降级链）；4xx 属于输入/权限问题不回退
+  const fallbackToNonStream = async (e) => {
+    if (finalized) return
+    const status = e?.status
+    if (status && status >= 400 && status < 500 && status !== 408) {
+      fail(e)
+      return
+    }
+    try {
+      const data = await askAi({ question: q, sessionId })
+      aiMsg.content = data.answer || ''
+      aiMsg.sources = data.sources || []
+      aiMsg.hit = data.hit !== false
+      aiMsg.degraded = !!data.degraded
+      aiMsg.historyId = data.historyId ?? null
+      aiMsg.usedFallback = true
+      finalized = true
+      finalize()
+      ElMessage.warning('流式对话暂时不可用，已自动切换为非流式回答')
+    } catch (e2) {
+      fail(e2)
+    }
+  }
 
   controller = new AbortController()
   await askAiStream({
@@ -75,31 +127,40 @@ async function send() {
       scrollToBottom()
     },
     onDone: (payload, aborted) => {
+      if (finalized) return
       if (payload) {
         if (payload.answer) aiMsg.content = payload.answer
         aiMsg.sources = payload.sources || []
         aiMsg.hit = payload.hit !== false
         aiMsg.degraded = !!payload.degraded
+        aiMsg.historyId = payload.historyId ?? null
       }
       if (aborted) aiMsg.content += '\n\n（已停止生成）'
-      aiMsg.streaming = false
-      sending.value = false
-      scrollToBottom()
+      finalized = true
+      finalize()
     },
     onError: (e) => {
-      if (!aiMsg.content) {
-        aiMsg.content = '抱歉，智能客服暂时开小差了，请稍后再试，或联系人工客服 400-000-1234。'
-      }
-      aiMsg.streaming = false
-      sending.value = false
-      ElMessage.error(e.message || 'AI 服务异常')
+      fallbackToNonStream(e)
     },
   })
-  controller = null
 }
 
 function stopGenerate() {
   controller?.abort()
+}
+
+async function sendFeedback(m, rating) {
+  if (!m.historyId || m.feedbackSending || m.feedback === rating) return
+  m.feedbackSending = true
+  try {
+    await submitFeedback({ chatHistoryId: m.historyId, rating })
+    m.feedback = rating
+    ElMessage.success('感谢你的反馈～')
+  } catch {
+    // Axios 拦截器已统一提示
+  } finally {
+    m.feedbackSending = false
+  }
 }
 </script>
 
@@ -126,6 +187,25 @@ function stopGenerate() {
             <el-tooltip v-for="(s, i) in m.sources" :key="i" :content="s.snippet" placement="top">
               <el-tag size="small" effect="plain">{{ s.title }}</el-tag>
             </el-tooltip>
+          </div>
+
+          <div v-if="m.role === 'assistant' && !m.streaming && m.historyId" class="feedback">
+            <span class="feedback-label">这个回答有帮助吗？</span>
+            <el-button
+              link
+              size="small"
+              :type="m.feedback === 1 ? 'success' : 'info'"
+              :disabled="m.feedbackSending"
+              @click="sendFeedback(m, 1)"
+            >👍 有帮助</el-button>
+            <el-button
+              link
+              size="small"
+              :type="m.feedback === -1 ? 'danger' : 'info'"
+              :disabled="m.feedbackSending"
+              @click="sendFeedback(m, -1)"
+            >👎 没帮助</el-button>
+            <span v-if="m.feedback" class="feedback-thanks">已收到反馈</span>
           </div>
 
           <span v-if="m.streaming" class="cursor">▍</span>
@@ -189,6 +269,18 @@ function stopGenerate() {
 .sources { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .source-label { font-size: 12px; color: #999; }
 .degraded-tip { margin-top: 8px; }
+.feedback {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #eee;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.feedback-label { color: #999; margin-right: 4px; }
+.feedback-thanks { color: #67c23a; margin-left: 4px; }
 .cursor { display: inline-block; animation: blink 1s steps(1) infinite; color: #8d5524; }
 @keyframes blink { 50% { opacity: 0; } }
 .composer {

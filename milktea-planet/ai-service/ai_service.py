@@ -27,12 +27,13 @@ from bm25_index import Bm25Index
 from cache import AnswerCache, get_kb_version, make_cache_key
 from embeddings import EmbeddingClient
 from guardrails import (
+    MAX_QUESTION_CHARS,
     sanitize_model_output,
     strip_invalid_citations,
     validate_question,
 )
 from knowledge_base import retrieve_context
-from llm_client import LLMClient, LLMConfig, LLMError, close_llm_client, get_llm_client
+from llm_client import LLMClient, LLMConfig, LLMError, LLMUsage, close_llm_client, get_llm_client
 from prompts import PROMPT_VERSION, REFUSAL_TEXT, build_messages
 from rate_limit import TokenBucketLimiter
 from rerank import Reranker
@@ -42,6 +43,7 @@ from telemetry import (
     AI_CACHE_LOOKUPS,
     AI_DEGRADED,
     AI_GUARDRAIL,
+    estimate_tokens,
     metrics_response,
     record_llm_usage,
     record_request,
@@ -65,6 +67,25 @@ class AiRuntime:
         self.sessions = SessionStore()
         self.cache = AnswerCache()
         self.limiter = TokenBucketLimiter()
+        self._kb_alias_cache: tuple[float, str] | None = None
+
+    async def active_kb_version(self) -> str:
+        """当前生效的知识库版本：优先取 Qdrant Alias 指向的物理集合名（如 milktea_kb_v2），
+        使蓝绿切换后缓存自动失效且无需重启；Alias 不存在/查询失败时回退 KB_VERSION 环境变量。
+        结果短时缓存（KB_VERSION_CACHE_TTL_SECONDS，默认 30s）避免每次请求都查 Qdrant。"""
+        ttl = float(os.getenv("KB_VERSION_CACHE_TTL_SECONDS", "30"))
+        now = time.time()
+        if self._kb_alias_cache and (now - self._kb_alias_cache[0]) < ttl:
+            return self._kb_alias_cache[1]
+        version = get_kb_version()
+        try:
+            target = await asyncio.wait_for(self.vector_store.get_alias_target(), timeout=1.0)
+            if target:
+                version = target
+        except Exception:
+            pass
+        self._kb_alias_cache = (now, version)
+        return version
 
     async def aclose(self) -> None:
         closers = [
@@ -219,7 +240,15 @@ def recommend(req: RecommendRequest):
 def _validate_question(question: str) -> str:
     ok, normalized, reason = validate_question(question)
     if not ok:
-        AI_GUARDRAIL.labels(reason="validation").inc()
+        if "注入" in reason:
+            label = "injection"
+        elif str(MAX_QUESTION_CHARS) in reason or "500" in reason:
+            label = "too_long"
+        elif "为空" in reason:
+            label = "empty"
+        else:
+            label = "validation"
+        AI_GUARDRAIL.labels(reason=label).inc()
         raise HTTPException(status_code=400, detail=reason)
     return normalized
 
@@ -348,7 +377,7 @@ async def rag_chat(req: ChatRequest):
         await _check_rate_limit(member_key)
 
         rt = get_runtime()
-        kb_version = get_kb_version()
+        kb_version = await rt.active_kb_version()
         history = await rt.sessions.history(member_key, session_id)
 
         cache_key = None
@@ -415,7 +444,7 @@ async def rag_chat_stream(req: ChatRequest):
     await _check_rate_limit(member_key)
 
     rt = get_runtime()
-    kb_version = get_kb_version()
+    kb_version = await rt.active_kb_version()
     history = await rt.sessions.history(member_key, session_id)
 
     cache_key = None
@@ -462,13 +491,17 @@ async def rag_chat_stream(req: ChatRequest):
                 return
 
             answer_parts: list[str] = []
+            llm_parts: list[str] = []
             llm_degraded = False
             llm_stage: Optional[str] = None
             client = get_llm_client()
             if client.config.enabled:
+                prompt_messages = build_messages(q, contexts, history=history)
+                stream_usage = LLMUsage()
                 try:
                     async for chunk in client.stream_chat(
-                            build_messages(q, contexts, history=history), session_id=llm_sid):
+                            prompt_messages, session_id=llm_sid, usage_out=stream_usage):
+                        llm_parts.append(chunk)
                         answer_parts.append(chunk)
                         yield _sse({"type": "delta", "content": chunk})
                     if not answer_parts:
@@ -482,6 +515,19 @@ async def rag_chat_stream(req: ChatRequest):
                         for i in range(0, len(fallback), 12):
                             yield _sse({"type": "delta", "content": fallback[i:i + 12]})
                             await asyncio.sleep(0.02)
+                # 流式 Token 计量：网关返回 usage 则用真实值；否则按字符近似估算并打 estimated 标记
+                if stream_usage.total_tokens > 0:
+                    record_llm_usage(client.config.model,
+                                     stream_usage.prompt_tokens, stream_usage.completion_tokens)
+                    print(f"[LLM] stream model={client.config.model} "
+                          f"usage={stream_usage.total_tokens}（来自网关 usage）")
+                elif llm_parts:
+                    prompt_tokens = estimate_tokens(
+                        "".join(str(m.get("content", "")) for m in prompt_messages))
+                    completion_tokens = estimate_tokens("".join(llm_parts))
+                    record_llm_usage(client.config.model, prompt_tokens, completion_tokens, estimated=True)
+                    print(f"[LLM] stream model={client.config.model} "
+                          f"usage≈estimated prompt={prompt_tokens} completion={completion_tokens}")
             else:
                 llm_degraded, llm_stage = True, "llm"
                 fallback = _mock_answer(contexts)
