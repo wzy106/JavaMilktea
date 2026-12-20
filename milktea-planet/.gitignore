@@ -9,6 +9,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 ai-service/evaluation/.cache/
+ai-service/evaluation/candidates/
 
 # Node
 frontend/node_modules/

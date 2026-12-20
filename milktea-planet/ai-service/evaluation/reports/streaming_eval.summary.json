@@ -1,0 +1,19 @@
+{
+  "kind": "streaming_eval",
+  "generated_at": "2026-12-20T04:09:09+00:00",
+  "total": 4,
+  "gate_passed": true,
+  "failures": [],
+  "metrics": {
+    "total": 4,
+    "errors": 0,
+    "done_rate": 1.0,
+    "delta_rate": 1.0,
+    "degraded_rate": 0.0,
+    "citation_rate": 1.0,
+    "avg_ttft_s": 3.284,
+    "p95_ttft_s": 7.71,
+    "avg_total_s": 3.485
+  },
+  "baseline": null
+}

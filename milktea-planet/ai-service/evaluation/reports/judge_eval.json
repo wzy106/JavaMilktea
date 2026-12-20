@@ -1,0 +1,71 @@
+{
+  "total": 3,
+  "errors": 0,
+  "avg_faithfulness": 4.667,
+  "avg_relevance": 5.0,
+  "avg_clarity": 5.0,
+  "avg_rag_latency_s": 0.01,
+  "avg_judge_latency_s": 3.46,
+  "results": [
+    {
+      "id": "q001",
+      "question": "会员积分怎么算？",
+      "status": "ok",
+      "rag_latency_s": 0.01,
+      "judge_latency_s": 4.5,
+      "rag_hit": true,
+      "rag_degraded": false,
+      "scores": {
+        "faithfulness": 4,
+        "relevance": 5,
+        "clarity": 5,
+        "reason": "核心计算与抵扣规则完全忠于参考答案，但额外补充的12个月有效期及退款扣回积分等内容未在参考资料中体现，属未验证的延伸信息。"
+      },
+      "judge_usage": {
+        "prompt_tokens": 303,
+        "completion_tokens": 165
+      },
+      "answer_preview": "会员积分按每笔已支付订单的实付金额计算：每满 1 元累计 1 积分，不足 1 元的部分不计。[1]\n\n积分在下单时可用于抵扣，100 积分可抵 1 元，单笔订单最多抵扣订单金额的 30%；积分自获得之日起 12 个月内有效，到期未使用的积分将自动清零；订单取消或退款后，该订单获得的积分也会同步扣回。[1]"
+    },
+    {
+      "id": "q002",
+      "question": "积分会过期吗？",
+      "status": "ok",
+      "rag_latency_s": 0.01,
+      "judge_latency_s": 4.24,
+      "rag_hit": true,
+      "rag_degraded": false,
+      "scores": {
+        "faithfulness": 5,
+        "relevance": 5,
+        "clarity": 5,
+        "reason": "回答准确说明积分12个月有效、到期自动清零，直接回答过期问题且表达清晰，无编造或矛盾。"
+      },
+      "judge_usage": {
+        "prompt_tokens": 225,
+        "completion_tokens": 186
+      },
+      "answer_preview": "积分会过期。积分自获得之日起 12 个月内有效，到期未使用的积分将自动清零 [1]。建议您在有效期内及时使用，避免积分失效。"
+    },
+    {
+      "id": "q003",
+      "question": "优惠券可以叠加使用吗？",
+      "status": "ok",
+      "rag_latency_s": 0.01,
+      "judge_latency_s": 1.64,
+      "rag_hit": true,
+      "rag_degraded": false,
+      "scores": {
+        "faithfulness": 5,
+        "relevance": 5,
+        "clarity": 5,
+        "reason": "回答准确完整复述了参考答案的三点限制，直接切题，表述简洁清晰。"
+      },
+      "judge_usage": {
+        "prompt_tokens": 220,
+        "completion_tokens": 47
+      },
+      "answer_preview": "优惠券不可以叠加使用哦～每笔订单只能使用一张优惠券，并且优惠券不能与会员日折扣同时享受。[1]"
+    }
+  ]
+}

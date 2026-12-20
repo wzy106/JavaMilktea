@@ -18,6 +18,7 @@ from fusion import rrf_fuse
 from knowledge_base import KNOWLEDGE_BASE
 from query_rewrite import rewrite_query
 from rerank import Reranker, RerankError
+from trace import log
 from vector_store import QdrantVectorStore
 
 
@@ -110,14 +111,14 @@ class HybridRetriever:
 
         vector_hits = []
         if isinstance(vec_res, Exception):
-            print(f"[WARN] 向量检索失败，降级 BM25：{vec_res}")
+            log(f"[WARN] 向量检索失败，降级 BM25：{vec_res}")
             degraded, stage = True, "vector"
         else:
             vector_hits = vec_res
 
         bm25_hits = []
         if isinstance(bm25_res, Exception):
-            print(f"[WARN] BM25 检索失败：{bm25_res}")
+            log(f"[WARN] BM25 检索失败：{bm25_res}")
             degraded = True
             stage = stage or "bm25"
         else:
@@ -140,7 +141,7 @@ class HybridRetriever:
                 candidates = [c for c in candidates
                               if c.rerank_score is not None and c.rerank_score >= self.rerank_min_score]
             except RerankError as e:
-                print(f"[WARN] Rerank 失败，保留 RRF 顺序：{e}")
+                log(f"[WARN] Rerank 失败，保留 RRF 顺序：{e}")
                 degraded = True
                 stage = stage or "rerank"
 

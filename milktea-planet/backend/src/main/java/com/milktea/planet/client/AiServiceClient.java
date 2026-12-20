@@ -3,13 +3,14 @@ package com.milktea.planet.client;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.milktea.planet.exception.BusinessException;
-
+import com.milktea.planet.config.TraceIdFilter;
 import com.milktea.planet.dto.AiChatResponse;
 import com.milktea.planet.dto.AiRecommendRequest;
 import com.milktea.planet.dto.AiRecommendResponse;
 import com.milktea.planet.properties.AiServiceProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -51,6 +52,7 @@ public class AiServiceClient {
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        addTraceHeader(headers);
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
 
         long start = System.currentTimeMillis();
@@ -83,6 +85,7 @@ public class AiServiceClient {
         }
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        addTraceHeader(headers);
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
         long start = System.currentTimeMillis();
         try {
@@ -133,6 +136,7 @@ public class AiServiceClient {
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        addTraceHeader(headers);
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
 
         long start = System.currentTimeMillis();
@@ -152,5 +156,12 @@ public class AiServiceClient {
             log.error("调用 AI 客服异常", e);
         }
         return AiChatResponse.fallback("智能客服暂时开小差了，请稍后再试，或联系人工客服：400-000-1234。");
+    }
+
+    private void addTraceHeader(HttpHeaders headers) {
+        String traceId = MDC.get("traceId");
+        if (traceId != null && !traceId.isBlank()) {
+            headers.set(TraceIdFilter.HEADER, traceId);
+        }
     }
 }

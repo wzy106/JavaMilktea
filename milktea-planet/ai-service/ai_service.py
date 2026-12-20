@@ -39,6 +39,7 @@ from rate_limit import TokenBucketLimiter
 from rerank import Reranker
 from retrieval import HybridRetriever, build_local_chunks
 from session_store import SessionStore, safe_session_id
+from trace import get_trace_id, log, set_trace_id
 from telemetry import (
     AI_CACHE_LOOKUPS,
     AI_DEGRADED,
@@ -130,6 +131,19 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="MilkTea Planet AI Service", version="0.7.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def trace_middleware(request, call_next):
+    """沿用/生成 X-Trace-Id，写入 contextvar 并回写响应头；/api/* 请求记录一行带 trace 的访问日志。"""
+    trace_id = set_trace_id(request.headers.get("X-Trace-Id"))
+    started = time.perf_counter()
+    response = await call_next(request)
+    response.headers["X-Trace-Id"] = trace_id
+    if request.url.path.startswith("/api/"):
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        log(f"{request.method} {request.url.path} -> {response.status_code} ({elapsed_ms:.0f}ms)")
+    return response
 
 # ==================== 模拟菜单（推荐用） ====================
 MENU = [
@@ -232,7 +246,7 @@ def recommend(req: RecommendRequest):
     except HTTPException:
         raise
     except Exception as e:
-        print(f"[ERROR] recommend failed: {e}")
+        log(f"[ERROR] recommend failed: {e}")
         raise HTTPException(status_code=500, detail="AI 推荐服务内部错误")
 
 
@@ -298,7 +312,7 @@ async def _retrieve_contexts(question: str, history: list[dict], llm_sid: str):
         rr = await rt.retriever.retrieve(question, history=history, visibility="public", session_id=llm_sid)
         contexts, degraded, stage, route = rr.contexts, rr.degraded, rr.degraded_stage, rr.route
     except Exception as e:
-        print(f"[WARN] hybrid retrieval failed, fallback legacy keyword: {e}")
+        log(f"[WARN] hybrid retrieval failed, fallback legacy keyword: {e}")
         degraded, stage, route = True, "retrieval", "legacy"
 
     if contexts:
@@ -310,7 +324,7 @@ async def _retrieve_contexts(question: str, history: list[dict], llm_sid: str):
     try:
         legacy = retrieve_context(question, top_k=2)
     except Exception as e:
-        print(f"[WARN] legacy retrieval failed: {e}")
+        log(f"[WARN] legacy retrieval failed: {e}")
         legacy = []
     if legacy:
         contexts = [{"title": d["title"], "content": d["content"], "doc_id": d["id"], "section": d["title"]}
@@ -338,16 +352,16 @@ async def generate_answer(question: str, contexts: list[dict], *, history: list[
                                        session_id=session_id)
             record_llm_usage(client.config.model, result.usage.prompt_tokens, result.usage.completion_tokens)
             if result.text:
-                print(f"[LLM] model={client.config.model} usage={result.usage.total_tokens} "
+                log(f"[LLM] model={client.config.model} usage={result.usage.total_tokens} "
                       f"finish={result.finish_reason}")
                 answer = strip_invalid_citations(sanitize_model_output(result.text), contexts)
                 if answer:
                     return answer, False, None
-            print("[WARN] LLM 返回空内容，降级模板回答")
+            log("[WARN] LLM 返回空内容，降级模板回答")
         except LLMError as e:
-            print(f"[WARN] LLM 调用失败，降级模板回答：status={e.status} msg={e}")
+            log(f"[WARN] LLM 调用失败，降级模板回答：status={e.status} msg={e}")
         except Exception as e:
-            print(f"[ERROR] LLM 未知异常，降级模板回答：{e}")
+            log(f"[ERROR] LLM 未知异常，降级模板回答：{e}")
 
     return _mock_answer(contexts), True, "llm"
 
@@ -426,7 +440,7 @@ async def rag_chat(req: ChatRequest):
         record_request(endpoint, "error", started)
         raise
     except Exception as e:
-        print(f"[ERROR] rag chat failed: {e}")
+        log(f"[ERROR] rag chat failed: {e}")
         record_request(endpoint, "error", started)
         raise HTTPException(status_code=500, detail="AI 客服处理失败，请稍后再试")
 
@@ -508,7 +522,7 @@ async def rag_chat_stream(req: ChatRequest):
                         raise LLMError("LLM 返回空流", retryable=False)
                 except LLMError as e:
                     llm_degraded, llm_stage = True, "llm"
-                    print(f"[WARN] 流式 LLM 失败/中断：{e}")
+                    log(f"[WARN] 流式 LLM 失败/中断：{e}")
                     if not answer_parts:
                         fallback = _mock_answer(contexts)
                         answer_parts.append(fallback)
@@ -519,14 +533,14 @@ async def rag_chat_stream(req: ChatRequest):
                 if stream_usage.total_tokens > 0:
                     record_llm_usage(client.config.model,
                                      stream_usage.prompt_tokens, stream_usage.completion_tokens)
-                    print(f"[LLM] stream model={client.config.model} "
+                    log(f"[LLM] stream model={client.config.model} "
                           f"usage={stream_usage.total_tokens}（来自网关 usage）")
                 elif llm_parts:
                     prompt_tokens = estimate_tokens(
                         "".join(str(m.get("content", "")) for m in prompt_messages))
                     completion_tokens = estimate_tokens("".join(llm_parts))
                     record_llm_usage(client.config.model, prompt_tokens, completion_tokens, estimated=True)
-                    print(f"[LLM] stream model={client.config.model} "
+                    log(f"[LLM] stream model={client.config.model} "
                           f"usage≈estimated prompt={prompt_tokens} completion={completion_tokens}")
             else:
                 llm_degraded, llm_stage = True, "llm"
@@ -559,7 +573,7 @@ async def rag_chat_stream(req: ChatRequest):
             record_request(endpoint, "cancelled", started)
             raise
         except Exception as e:
-            print(f"[ERROR] rag stream failed: {e}")
+            log(f"[ERROR] rag stream failed: {e}")
             yield _sse({"type": "error", "message": "智能客服暂时不可用，请稍后再试"})
         finally:
             if "completed" in locals() and completed:

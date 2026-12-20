@@ -28,7 +28,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from evaluation.baseline import compare_with_baseline, load_baseline  # noqa: E402
+from evaluation.gate_config import check_absolute, load_gate_config  # noqa: E402
+from evaluation.report_summary import build_summary, write_summary  # noqa: E402
 
+DEFAULT_GENERATION_ABS = {
+    "refusal_accuracy_min": 0.80,
+    "citation_rate_min": 0.70,
+}
 GENERATION_MAX_DROP = {
     "refusal_accuracy": 0.05,
     "citation_rate": 0.05,
@@ -65,6 +71,9 @@ def main() -> int:
     parser.add_argument("--report", default=str(ROOT / "evaluation" / "reports" / "generation_eval.json"))
     parser.add_argument("--baseline", default=str(ROOT / "evaluation" / "baselines" / "generation_eval.json"))
     parser.add_argument("--no-baseline", action="store_true", help="不做基线回退对比（mock/调试用）")
+    parser.add_argument("--gate-config", default=str(ROOT / "evaluation" / "gate_thresholds.json"),
+                        help="门禁阈值配置文件（绝对值 + 基线容忍度）")
+    parser.add_argument("--no-summary", action="store_true", help="不生成 .summary.json/.md 摘要")
     parser.add_argument("--gate", action="store_true")
     args = parser.parse_args()
 
@@ -134,26 +143,38 @@ def main() -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
 
+    gate_cfg = load_gate_config(args.gate_config).get("generation", {})
+    abs_rules = gate_cfg.get("absolute") or DEFAULT_GENERATION_ABS
+    max_drop = gate_cfg.get("max_drop") or GENERATION_MAX_DROP
+    max_rise = gate_cfg.get("max_rise") or GENERATION_MAX_RISE
+
     baseline_path = None if (args.no_baseline or args.limit > 0) else args.baseline
     baseline = load_baseline(baseline_path)
     if baseline_path and baseline is None:
         print(f"[BASELINE] 未找到基线文件：{baseline_path}（跳过基线对比）")
     base_res = compare_with_baseline(
-        report, baseline, max_drop=GENERATION_MAX_DROP, max_rise=GENERATION_MAX_RISE,
+        report, baseline, max_drop=max_drop, max_rise=max_rise,
         total_mismatch_fails=args.limit == 0,
     )
     for line in base_res["lines"]:
         print(f"[BASELINE] {line}")
 
+    failures: list[str] = []
+    if report["errors"] > 0:
+        failures.append(f"errors={report['errors']}")
+    gate_passed = None
     if args.gate:
-        failures = []
-        if report["errors"] > 0:
-            failures.append(f"errors={report['errors']}")
-        if report["refusal_accuracy"] < 0.8:
-            failures.append(f"refusal_accuracy={report['refusal_accuracy']}<0.8")
-        if report["citation_rate"] < 0.7:
-            failures.append(f"citation_rate={report['citation_rate']}<0.7")
+        failures.extend(check_absolute(report, abs_rules))
         failures.extend(base_res["failures"])
+        gate_passed = not failures
+
+    if args.report and not args.no_summary:
+        summary = build_summary("generation_eval", report, gate_passed=gate_passed,
+                                failures=failures, baseline_result=base_res)
+        json_path, md_path = write_summary(summary, args.report)
+        print(f"[SUMMARY] {md_path} / {json_path.name}")
+
+    if args.gate:
         if failures:
             print("[GATE FAIL] " + "; ".join(failures))
             return 1

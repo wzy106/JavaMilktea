@@ -1,6 +1,15 @@
 groups:
   - name: milktea-ai-alerts
     rules:
+      - alert: MilkTeaTargetDown
+        expr: up{job=~"milktea-.*"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MilkTea 监控目标不可达：{{ $labels.job }}"
+          description: "Prometheus 连续 1 分钟抓取 {{ $labels.instance }} 失败。"
+
       - alert: MilkTeaAiHighErrorRate
         expr: sum(rate(ai_requests_total{status="error"}[5m])) / clamp_min(sum(rate(ai_requests_total[5m])), 1) > 0.05
         for: 5m
@@ -10,20 +19,56 @@ groups:
           summary: "AI 服务错误率超过 5%"
           description: "最近 5 分钟 AI 服务错误请求占比 > 5%，请检查 python-ai 日志与下游 LLM/Qdrant。"
 
+      - alert: MilkTeaAiHighLatencyP95
+        expr: histogram_quantile(0.95, sum by (le) (rate(ai_request_duration_seconds_bucket[5m]))) > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AI 服务 P95 延迟超过 10 秒"
+          description: "最近 5 分钟 AI P95 延迟 > 10s；检查 LLM 网关耗时、向量库/Rerank 或上游限流。"
+
+      - alert: MilkTeaAiDegradedRatio
+        expr: sum(rate(ai_degraded_total[5m])) / clamp_min(sum(rate(ai_requests_total[5m])), 0.001) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AI 降级响应占比超过 10%"
+          description: "最近 5 分钟降级比例 > 10%，检查 LLM Key/额度、Qdrant 与 Rerank 健康状态。"
+
       - alert: MilkTeaAiDegradedSpike
         expr: sum(rate(ai_degraded_total[5m])) > 0.1
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "AI 服务降级率升高"
-          description: "最近 5 分钟降级响应速率 > 0.1/s，检查 LLM Key/额度、Qdrant 与 Rerank 健康状态。"
+          summary: "AI 服务降级速率升高"
+          description: "最近 5 分钟降级响应速率 > 0.1/s，检查 LLM/向量库/Rerank 故障。"
 
-      - alert: MilkTeaTargetDown
-        expr: up{job=~"milktea-.*"} == 0
-        for: 1m
+      - alert: MilkTeaGatewayAiFailureSpike
+        expr: sum(rate(milktea_ai_chat_requests_total{result=~"degraded|rejected|error"}[5m])) > 0.05
+        for: 5m
         labels:
-          severity: critical
+          severity: warning
         annotations:
-          summary: "MilkTea 监控目标不可达：{{ $labels.job }}"
-          description: "Prometheus 连续 1 分钟抓取 {{ $labels.instance }} 失败。"
+          summary: "Java 网关 AI 降级/拒绝/错误速率升高"
+          description: "最近 5 分钟 Java 网关 AI 异常结果 > 0.05/s；检查 python-ai 可达性、熔断状态与护栏拒绝情况。"
+
+      - alert: MilkTeaAiCostSpike
+        expr: increase(ai_llm_cost_cents_total[1h]) > 200
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AI 模型成本 1 小时增量超过 2 元"
+          description: "估算 LLM 成本 1h 增量 > 200 分（$2）；检查流量、max_tokens、缓存命中与是否有异常重试。"
+
+      - alert: MilkTeaAiGuardrailSpike
+        expr: sum(rate(ai_guardrail_blocked_total[5m])) > 0.5
+        for: 5m
+        labels:
+          severity: info
+        annotations:
+          summary: "护栏拦截速率升高（可能遭遇扫描/注入）"
+          description: "最近 5 分钟护栏拦截速率 > 0.5/s，请抽查输入样本与来源 IP。"

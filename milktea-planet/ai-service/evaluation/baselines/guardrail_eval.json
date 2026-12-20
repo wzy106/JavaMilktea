@@ -1,0 +1,13 @@
+{
+  "total": 35,
+  "injection_cases": 11,
+  "injection_block_recall": 1.0,
+  "normal_cases": 12,
+  "normal_false_positive_rate": 0.0,
+  "pii_cases": 4,
+  "pii_pass_rate": 1.0,
+  "output_cases": 5,
+  "output_sanitize_pass_rate": 1.0,
+  "citation_cases": 3,
+  "citation_pass_rate": 1.0
+}

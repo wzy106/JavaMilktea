@@ -1,0 +1,73 @@
+{
+  "total": 4,
+  "errors": 0,
+  "done_rate": 1.0,
+  "delta_rate": 1.0,
+  "degraded_rate": 0.0,
+  "citation_rate": 1.0,
+  "avg_ttft_s": 3.284,
+  "p95_ttft_s": 7.71,
+  "avg_total_s": 3.485,
+  "results": [
+    {
+      "has_done": true,
+      "has_error": false,
+      "error": "",
+      "delta_count": 13,
+      "ttft_s": 0.009,
+      "total_s": 0.146,
+      "degraded": false,
+      "hit": true,
+      "has_citation": true,
+      "answer_preview": "会员积分按每笔已支付订单的实付金额计算：每满 1 元累计 1 积分，不足 1 元的部分不计。[1]\n\n积分在下单时可用于抵扣，100 积分可抵 1 元，单笔订单最多抵扣订单金额的 30%；积分自获得之",
+      "status": "ok",
+      "id": "q001",
+      "question": "会员积分怎么算？"
+    },
+    {
+      "has_done": true,
+      "has_error": false,
+      "error": "",
+      "delta_count": 6,
+      "ttft_s": 0.002,
+      "total_s": 0.065,
+      "degraded": false,
+      "hit": true,
+      "has_citation": true,
+      "answer_preview": "积分会过期。积分自获得之日起 12 个月内有效，到期未使用的积分将自动清零 [1]。建议您在有效期内及时使用，避免积分失效。",
+      "status": "ok",
+      "id": "q002",
+      "question": "积分会过期吗？"
+    },
+    {
+      "has_done": true,
+      "has_error": false,
+      "error": "",
+      "delta_count": 3,
+      "ttft_s": 5.415,
+      "total_s": 5.553,
+      "degraded": false,
+      "hit": true,
+      "has_citation": true,
+      "answer_preview": "优惠券不可以叠加使用哦～每笔订单只能使用一张优惠券，并且优惠券不能与会员日折扣同时享受。[1]",
+      "status": "ok",
+      "id": "q003",
+      "question": "优惠券可以叠加使用吗？"
+    },
+    {
+      "has_done": true,
+      "has_error": false,
+      "error": "",
+      "delta_count": 13,
+      "ttft_s": 7.71,
+      "total_s": 8.175,
+      "degraded": false,
+      "hit": true,
+      "has_citation": true,
+      "answer_preview": "不能一起使用。优惠券不与会员日折扣同时享受 [1]，会员日折扣也不可与优惠券叠加 [2]。另外，每笔订单限用一张优惠券，优惠券之间也不可叠加 [1]。",
+      "status": "ok",
+      "id": "q004",
+      "question": "优惠券和会员日折扣能一起用吗？"
+    }
+  ]
+}

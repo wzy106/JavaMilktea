@@ -1,0 +1,17 @@
+{
+  "kind": "judge_eval",
+  "generated_at": "2026-12-20T04:09:24+00:00",
+  "total": 3,
+  "gate_passed": true,
+  "failures": [],
+  "metrics": {
+    "total": 3,
+    "errors": 0,
+    "avg_faithfulness": 4.667,
+    "avg_relevance": 5.0,
+    "avg_clarity": 5.0,
+    "avg_rag_latency_s": 0.01,
+    "avg_judge_latency_s": 3.46
+  },
+  "baseline": null
+}

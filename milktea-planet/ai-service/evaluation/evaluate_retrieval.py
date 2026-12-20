@@ -28,13 +28,20 @@ from bm25_index import Bm25Index  # noqa: E402
 from embeddings import EmbeddingClient  # noqa: E402
 from evaluation.baseline import compare_with_baseline, load_baseline  # noqa: E402
 from evaluation.embedding_cache import CachingEmbeddingClient  # noqa: E402
+from evaluation.gate_config import check_absolute, load_gate_config  # noqa: E402
 from evaluation.metrics import (  # noqa: E402
     abstain_accuracy, hit_rate_at_k, mrr_at_k, ndcg_mean_at_k, recall_at_k,
 )
+from evaluation.report_summary import build_summary, write_summary  # noqa: E402
 from retrieval import HybridRetriever, build_local_chunks  # noqa: E402
 from vector_store import QdrantVectorStore  # noqa: E402
 
-# 相对基线允许的回退/上升容忍度（绝对阈值之外的第二道门禁）
+# 门禁阈值主配置在 evaluation/gate_thresholds.json；以下为配置缺失时的兜底
+DEFAULT_RETRIEVAL_ABS = {
+    "hit_rate_min": 0.85,
+    "abstain.false_abstain_rate_max": 0.10,
+    "abstain.abstain_recall_min": 0.80,
+}
 RETRIEVAL_MAX_DROP = {
     "hit_rate": 0.03,
     "recall": 0.05,
@@ -144,6 +151,9 @@ def main() -> int:
     parser.add_argument("--report", default=str(ROOT / "evaluation" / "reports" / "retrieval_eval.json"))
     parser.add_argument("--baseline", default=str(ROOT / "evaluation" / "baselines" / "retrieval_eval.json"))
     parser.add_argument("--no-baseline", action="store_true", help="不做基线回退对比（mock/调试用）")
+    parser.add_argument("--gate-config", default=str(ROOT / "evaluation" / "gate_thresholds.json"),
+                        help="门禁阈值配置文件（绝对值 + 基线容忍度）")
+    parser.add_argument("--no-summary", action="store_true", help="不生成 .summary.json/.md 摘要")
     parser.add_argument("--gate", action="store_true", help="开启 CI 门禁：低于阈值或回退基线则返回非零退出码")
     args = parser.parse_args()
 
@@ -161,26 +171,36 @@ def main() -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
 
+    gate_cfg = load_gate_config(args.gate_config).get("retrieval", {})
+    abs_rules = gate_cfg.get("absolute") or DEFAULT_RETRIEVAL_ABS
+    max_drop = gate_cfg.get("max_drop") or RETRIEVAL_MAX_DROP
+    max_rise = gate_cfg.get("max_rise") or RETRIEVAL_MAX_RISE
+
     baseline_path = None if args.no_baseline else args.baseline
     baseline = load_baseline(baseline_path)
     if baseline_path and baseline is None:
         print(f"[BASELINE] 未找到基线文件：{baseline_path}（跳过基线对比）")
     base_res = compare_with_baseline(
-        report, baseline, max_drop=RETRIEVAL_MAX_DROP, max_rise=RETRIEVAL_MAX_RISE,
+        report, baseline, max_drop=max_drop, max_rise=max_rise,
         total_mismatch_fails=args.limit == 0,
     )
     for line in base_res["lines"]:
         print(f"[BASELINE] {line}")
 
+    failures: list[str] = []
+    gate_passed = None
     if args.gate:
-        failures = []
-        if report["hit_rate"] < 0.85:
-            failures.append(f"hit_rate {report['hit_rate']} < 0.85")
-        if report["abstain"]["false_abstain_rate"] > 0.10:
-            failures.append(f"false_abstain_rate {report['abstain']['false_abstain_rate']} > 0.10")
-        if report["abstain"]["abstain_recall"] < 0.80:
-            failures.append(f"abstain_recall {report['abstain']['abstain_recall']} < 0.80")
+        failures = check_absolute(report, abs_rules)
         failures.extend(base_res["failures"])
+        gate_passed = not failures
+
+    if args.report and not args.no_summary:
+        summary = build_summary("retrieval_eval", report, gate_passed=gate_passed,
+                                failures=failures, baseline_result=base_res)
+        json_path, md_path = write_summary(summary, args.report)
+        print(f"[SUMMARY] {md_path} / {json_path.name}")
+
+    if args.gate:
         if failures:
             print("[GATE FAIL] " + "; ".join(failures))
             return 1

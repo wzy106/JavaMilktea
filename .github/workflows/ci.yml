@@ -70,7 +70,7 @@ jobs:
           python -m compileall -q ai_service.py llm_client.py prompts.py chunking.py embeddings.py vector_store.py ingest.py retrieval.py bm25_index.py fusion.py rerank.py query_rewrite.py context_builder.py guardrails.py session_store.py cache.py rate_limit.py telemetry.py evaluation
           python ingest.py --dry-run
           python -m unittest discover -s tests -v
-      - name: Mock evaluation gate (retrieval + generation, no external keys)
+      - name: Mock evaluation gate (guardrails + retrieval + generation + streaming, no external keys)
         env:
           QDRANT_URL: http://localhost:6333
           PYTHON_BIN: python

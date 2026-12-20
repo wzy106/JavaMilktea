@@ -21,6 +21,8 @@ from typing import Any, AsyncIterator
 
 import httpx
 
+from trace import get_trace_id
+
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
 
@@ -110,6 +112,9 @@ class LLMClient:
         if self.config.session_header:
             # 每个对话保持稳定；调用方传入（如 会员ID + 会话ID），未传时用客户端级默认值
             headers[self.config.session_header] = session_id or self._default_session_id
+        trace_id = get_trace_id()
+        if trace_id and trace_id != "-":
+            headers["X-Trace-Id"] = trace_id
         return headers
 
     def _request_body(self, messages: list[dict], *, stream: bool) -> dict[str, Any]:

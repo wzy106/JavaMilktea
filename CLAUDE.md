@@ -29,12 +29,12 @@ C:\Users\wzyls\Desktop\JavaLearn\
     ├── backend/                     # Java 21 + Spring Boot 3.3.5 + MyBatis + Redis + RabbitMQ + Security/JWT + AOP + Resilience4j + Micrometer/Prometheus
     │   ├── pom.xml, mvnw, mvnw.cmd, .mvn/wrapper/…（Maven Wrapper 3.9.9）
     │   ├── Dockerfile               # 多阶段构建（JDK 打包 → JRE 运行，COPY 到 /app/app.jar）
-    │   └── src/main/java/com/milktea/planet/…（64 个主源文件）+ src/test/…（9 个测试类 34 用例）
+    │   └── src/main/java/com/milktea/planet/…（65 个主源文件）+ src/test/…（10 个测试类 37 用例，含 TraceIdFilterTest）
     ├── ai-service/                  # Python FastAPI + RAG/向量/评估（含 .venv，本地已装依赖）
     │   ├── ai_service.py, knowledge_base.py, llm_client.py, vector_store.py, ingest.py（蓝绿 Alias）… requirements.txt, Dockerfile
-    │   └── tests/（55 个 unittest）、evaluation/（dataset 60 条、baselines/、reports/、脚本）
-    ├── scripts/                     # verify.sh（快速验证）、eval.sh（mock/real 评估门禁）
-    │   └── 统一 Loop 入口：verify 约 88s；eval --mock 约 24s；eval --real 并发 4 + 缓存后约 13s
+    │   └── tests/（65 个 unittest）、evaluation/（dataset 60 条、guardrail_cases 35 条、gate_thresholds.json、baselines/、reports/、脚本）
+    ├── scripts/                     # verify.sh（快速验证）、eval.sh（mock/real 评估：护栏+检索+生成+流式+Judge）
+    │   └── 统一 Loop 入口：verify；eval --mock 约 28s；eval --real 并发 4 + 缓存后约 13s
     ├── frontend/                    # Vue 3 + Vite 6 + Element Plus（按需引入）+ Pinia + Vue Router + Axios
     │   ├── src/api|stores|router|layouts|views|utils, vite.config.js, nginx.conf, Dockerfile
     │   └── package.json, package-lock.json, node_modules/（已安装）, dist/（已构建）
@@ -64,7 +64,8 @@ C:\Users\wzyls\Desktop\JavaLearn\
   - `POST /api/rag/chat`、`POST /api/rag/chat/stream`（SSE）：安全护栏 → 会话历史 → 缓存 → 混合检索（qwen3-embedding-8b + Qdrant + 纯 Python BM25 → RRF → 可选 Rerank）→ Prompt(版本化) → OpenCode Go `deepseek-v4.1-flash` 真模型（流式/非流式）→ 输出清理/引用校验 → Redis 会话/缓存；流式解析 usage chunk、无 usage 时字符近似估算并打 `ai_llm_usage_estimated_total`。
   - 蓝绿知识更新：`ingest.py --version v2 [--no-switch]` 写入物理集合 `milktea_kb_v{N}` → 校验 → 原子切换 Alias `milktea_kb_current`；`--switch v1` 回滚；`--status` 查看。运行时 `active_kb_version()` 优先取 Alias 目标（30s 缓存）作为缓存版本（`kb_version` 字段显示如 `milktea_kb_v1`），Alias 不可用时回退 `KB_VERSION`。
   - 检索阈值：`VECTOR_MIN_SCORE=0.40`、`BM25_MIN_SCORE=2.0`（按 36 条子集校准，扩到 60 条后仍通过）；BM25 命中分低于阈值会被过滤。
-  - 关键文件：`llm_client.py`、`prompts.py`、`embeddings.py`、`chunking.py`、`vector_store.py`、`ingest.py`、`bm25_index.py`、`fusion.py`、`query_rewrite.py`、`rerank.py`、`context_builder.py`、`retrieval.py`、`guardrails.py`、`session_store.py`、`cache.py`、`rate_limit.py`、`telemetry.py`、`evaluation/`（dataset 60 条；`evaluate_generation.py` 支持 `history` 多轮回放；`baseline.py` 基线回退对比；`embedding_cache.py` 评估 Embedding 磁盘缓存；`baselines/` 基线报告）、`tests/`（55 个 unittest）。
+  - 关键文件：`llm_client.py`、`prompts.py`、`embeddings.py`、`chunking.py`、`vector_store.py`、`ingest.py`、`bm25_index.py`、`fusion.py`、`query_rewrite.py`、`rerank.py`、`context_builder.py`、`retrieval.py`、`guardrails.py`、`session_store.py`、`cache.py`、`rate_limit.py`、`telemetry.py`、`trace.py`（TraceId contextvar/日志前缀/X-Trace-Id 中间件）、`evaluation/`（dataset 60 条、guardrail_cases 35 条、`evaluate_generation.py` 多轮回放、`evaluate_guardrails.py`、`evaluate_streaming.py`、`evaluate_judge.py`、`export_bad_cases.py`、`baseline.py`、`gate_config.py`、`gate_thresholds.json`、`report_summary.py`、`embedding_cache.py`、`baselines/`）、`tests/`（65 个 unittest）。
+  - P1 评估资产：`evaluation/reports/` 含 retrieval/generation/guardrail/streaming/judge 报告与 `.summary.json/.md`；`baselines/` 有 retrieval/generation/guardrail 基线；`export_bad_cases.py` 导出坏例候选到 `evaluation/candidates/`（已忽略，待人工标注）。
   - 未配置 LLM Key 或调用失败 → mock 模板 + `degraded=true`；向量失败 → BM25 → 旧关键词；Rerank 未配置自动跳过。
 - **OpenCode Go 接入（已生效）**：`.env`（已 gitignore，不提交/不打印）配置 `LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1`、`LLM_MODEL=deepseek-v4.1-flash`、`LLM_SESSION_HEADER=x-opencode-session`、`LLM_USER_AGENT=milktea-planet-ai/0.7.0`、`LLM_STREAM_INCLUDE_USAGE=false`；Embedding：`qwen3-embedding-8b`、dimension 1024、`EMBEDDING_SEND_DIMENSIONS=true`（Key 留空自动复用 `LLM_API_KEY`）；阈值/限流/`KB_VERSION`/`KB_VERSION_CACHE_TTL_SECONDS`/`BM25_MIN_SCORE` 等见 `.env`。文档：<https://opencode.ai/docs/console/go/>、模型元数据 <https://opencode.ai/zen/go/v1/models>。套餐定位 coding-agent 流量有额度/滥用监控，勿用于高并发业务。实测 OpenCode Go 流式即使不发 `stream_options` 也会返回 usage chunk，`llm_client.stream_chat` 已解析。
 - **Java 网关 v0.7 增强**：`AiChatRequest.sessionId` 透传；`AiResilienceService` + `Resilience4j`（`@CircuitBreaker/@Retry`，非流式，fallback 返回降级回答；4xx 转 `BusinessException` 不重试不熔断，返回 HTTP 400）；SSE `RagStreamClient` 透传 `X-Trace-Id` 与 `session_id`，收到 done 时写 `chat_history` 并注入 `historyId`；RestTemplate 超时 35s；`/api/ai/chat*` 限流用 Lua 原子 `INCR+EXPIRE`。
@@ -102,8 +103,10 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 # 或 ./.venv/Scripts/python.exe -m pip install -r requirements.txt
 ```
 
-- 后端测试：**9 个测试类 34 个用例全部通过**（`JwtUtilsTest` 3、`AiServiceClientTest` 3、`AiResilienceServiceTest` 4、`TokenBlacklistServiceTest` 4、`JwtAuthenticationFilterTest` 3、`AuthControllerTest` 3、`LoginAttemptServiceTest` 5、`FeedbackServiceTest` 5、`ChatHistoryServiceTest` 4）；Python 单元测试 **55 个通过**（`cd ai-service && ./.venv/Scripts/python.exe -m unittest discover -s tests`；覆盖 LLM 重试/流式/usage 解析、Prompt、分块、Embedding、BM25/RRF、护栏、会话/缓存/令牌桶、OpenCode 请求头、Alias/蓝绿命名、Token 估算、KB 版本联动、评估基线对比/Embedding 缓存）。
-- 统一脚本：`./scripts/verify.sh`（编译/单测/前端构建/Compose 校验，约 88s）；`./scripts/eval.sh --mock`（离线 mock 评估，约 24s）；`./scripts/eval.sh --real [--retrieval-only|--generation-only] [--no-baseline] [--concurrency N]`（容器内真实评估+基线对比；60 条检索首次并发 4 约 24s，缓存后约 13s）。
+- 后端测试：**10 个测试类 37 个用例全部通过**（`JwtUtilsTest` 3、`AiServiceClientTest` 3、`AiResilienceServiceTest` 4、`TokenBlacklistServiceTest` 4、`JwtAuthenticationFilterTest` 3、`AuthControllerTest` 3、`LoginAttemptServiceTest` 5、`FeedbackServiceTest` 5、`ChatHistoryServiceTest` 4、`TraceIdFilterTest` 3）；Python 单元测试 **65 个通过**（`cd ai-service && ./.venv/Scripts/python.exe -m unittest discover -s tests`；覆盖 LLM 重试/流式/usage 解析、Prompt、分块、Embedding、BM25/RRF、护栏、会话/缓存/令牌桶、OpenCode 请求头、Alias/蓝绿命名、Token 估算、KB 版本联动、基线对比/Embedding 缓存、门禁配置、报告摘要、坏例导出、护栏评估、流式/Judge 解析、TraceId）。
+- 统一脚本：`./scripts/verify.sh`（编译/单测/前端构建/Compose 校验）；`./scripts/eval.sh --mock`（护栏+检索+生成+流式离线评估，约 28s）；`./scripts/eval.sh --real [--retrieval-only|--generation-only|--streaming-only|--guardrails-only] [--judge] [--no-baseline] [--concurrency N] [--stream-limit N] [--judge-limit N]`（容器内真实评估+基线对比；60 条检索首次并发 4 约 1 分钟，缓存后约 13s）。
+- 评估专项命令：`evaluate_guardrails.py --gate`（35 条确定性护栏用例）；`evaluate_streaming.py --gate --limit 4`（TTFT）；`evaluate_judge.py --gate --limit 5`（LLM-as-Judge 小样本，消耗真实 LLM）；`export_bad_cases.py [--all]`（导出点踩/降级/未命中坏例候选，需 MySQL 容器）。
+- TraceId 验证：Java `TraceIdFilter` 生成/沿用 `X-Trace-Id` 并写 MDC（日志 `[traceId]`），`AsyncConfig` TaskDecorator 传递到流式线程；Python `trace.py` 中间件设置 contextvar 并回写响应头，日志 `[trace=...]`，LLM 请求透传；Java/Python 均已实测日志关联。
 - 前端构建：Vite 6 成功；Element Plus 由 `unplugin-auto-import` + `unplugin-vue-components` 按需引入，主 chunk 约 129KB（曾 >1MB）。
 - 本地 Python：`ai-service/.venv/Scripts/python.exe`（依赖含 jieba、redis、prometheus-client；Docker 镜像用清华 PyPI 镜像构建）。
 - 评估命令：`docker compose exec -T python-ai python evaluation/evaluate_retrieval.py --gate`（容器内已有 Qdrant/Embedding 环境；当前 60 条）、`evaluation/evaluate_generation.py --limit 60`（需要服务与 LLM Key，含 4 条多轮回放；耗时较长）；报告在 `ai-service/evaluation/reports/`。
@@ -135,7 +138,8 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 
 ### v0.7.0 增补实测（2026-12-20，真实 OpenCode Go + Qdrant + 7 容器，另验证可选观测栈）
 
-- 单元测试：Python **55/55**、Java **34/34**；后端 `mvn package`、前端 `npm run build`、`docker compose config -q` 通过。
+- 单元测试：Python **65/65**、Java **37/37**；后端 `mvn package`、前端 `npm run build`、`docker compose config -q` 通过。
+- P1 Loop 工程：门禁阈值配置化 `gate_thresholds.json` + 报告 `.summary.json/.md` 输出；护栏评估 35/35（注入拦截 1.0、正常误杀 0、PII/输出/引用 1.0）；真实流式 4 条 `done_rate=1.0、avg_ttft=3.284s、p95=7.71s、avg_total=3.485s、errors=0`；真实 LLM-as-Judge 3 条 `avg_faithfulness=4.667、relevance=5.0、clarity=5.0`；`export_bad_cases.py` 测试导出（点踩+降级）与去重通过；TraceId 在 Python 直连/Java 非流式/SSE 流式日志与响应头贯通；`alerts.yml` 8 条规则 `promtool check rules` 成功；`observability/SLO.md` 已添加；`eval.sh --mock` 扩展护栏+流式后约 28s 全部通过。
 - P0 Loop 工程：`scripts/verify.sh` 通过（约 88s）；`scripts/eval.sh --mock` 通过（约 24s，mock 检索 Hit=0.9434/拒答召回 1.0，mock 生成拒答准确率 0.95/引用率 0.833）；`scripts/eval.sh --real --retrieval-only` 通过（并发 4 + Embedding 缓存：首次约 24s、缓存命中约 13s；基线对比 `baseline=OK`）；基线回退/样本数不一致门禁与缓存单测通过；CI workflow 已加 Qdrant service + mock eval 步骤并在本机用同等命令模拟验证（仍未在 GitHub 实跑）。
 - 登录锁定：连续 5 次错误密码 401，第 6 次 429，清理 Redis 计数后恢复 401；登出黑名单：登出后旧 Token 调 `/api/orders/my` 401，另一有效 Token 200。
 - 非流式：首次 4.53s `hit=true degraded=false historyId=1`；重复问题 0.03s 缓存命中；流式：`sessionId` 写入 Python 会话（LLEN=4），追问「那优惠券呢？」正确回答 24 小时返还；done 带 `historyId` 并落 `chat_history`；旧参数 `session_id` 兼容。
@@ -194,8 +198,9 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 
 ## 6. 已知简化 / 可继续完善（除非用户要求，不要擅自大改）
 
-- 测试：Java 9 个测试类 34 用例（含 4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库）；无 Controller/Service 集成测试/Testcontainers；Python 55 个单测（含评估基线/Embedding 缓存）。CI workflow 已加 Qdrant service + mock eval 步骤，本机模拟通过但未在 GitHub 实跑。
-- P0 已落地：`scripts/verify.sh`、`scripts/eval.sh`（mock/real）、检索评估并发与 Embedding 磁盘缓存（`ai-service/evaluation/.cache/embeddings.json`，已忽略）、基线回退门禁（`evaluation/baselines/`）；后续 P1：`export_bad_cases.py`、护栏/流式 TTFT 评估、LLM-as-Judge、TraceId 闭环、SLO 告警。
+- 测试：Java 10 个测试类 37 用例（含 4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库、TraceIdFilter）；无 Controller/Service 集成测试/Testcontainers；Python 65 个单测。CI workflow 已加 Qdrant service + mock eval（含护栏/流式）步骤，本机模拟通过但未在 GitHub 实跑。
+- P0/P1 已落地：`scripts/verify.sh`、`scripts/eval.sh`（mock/real 护栏+检索+生成+流式+Judge）、检索评估并发与 Embedding 磁盘缓存（`ai-service/evaluation/.cache/embeddings.json`，已忽略）、基线回退门禁（`evaluation/baselines/`）、`gate_thresholds.json` + 报告摘要（`.summary.json/.md`）、`export_bad_cases.py`、`evaluate_guardrails.py`、`evaluate_streaming.py`、`evaluate_judge.py`、`TraceIdFilter`/`trace.py`、`observability/SLO.md` + 8 条告警规则。
+- 后续 P2：OpenTelemetry/Jaeger、Testcontainers/Playwright/k6、Rerank 接入、语义缓存/Token 预算、MQ Outbox、ShedLock、知识库后台、Grafana 细化面板。
 - 安全：登出黑名单与登录失败锁定已实现（Redis 不可用时 fail-open）；生产 HTTPS/密钥管理（Vault/KMS）、`/actuator/prometheus` 内网收口、上传边界测试未做；compose 有默认密钥/密码（教学用，Key 在未跟踪的 `.env`）。
 - 发 MQ 失败目前仅 catch 记日志（无 Outbox / 本地消息表补偿）；AI 推荐接口仍是规则推荐（未接 LLM）；`chat_history` 不记录 `session_id`/缓存命中；`/api/ai/chat/stream` 已加前端非流式回退。
 - AI 工程剩余：外部 Rerank 服务未接入（代码就绪，配置 `RERANK_URL` 即启用）；Ragas/LLM-Judge 未接入（评估集已扩到 60 条，含 4 条多轮；生成评估已同步重跑）；OpenTelemetry/Jaeger 链路追踪与 Langfuse 未接入；观测栈仅 Prometheus/Grafana（`observability` profile 验证后已停止）；点踩样本自动回流评估集脚本未做；蓝绿旧集合需手动清理。后端/前端/Python 版本号仍为 0.7.0。

@@ -1,11 +1,25 @@
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
+
 from evaluation.baseline import compare_with_baseline, load_baseline
 from evaluation.embedding_cache import CachingEmbeddingClient
+from evaluation.export_bad_cases import (
+    build_candidates, candidate_from_feedback, candidate_from_history, feedback_query,
+    history_query, normalize_question,
+)
+from evaluation.evaluate_guardrails import evaluate_rows as evaluate_guardrail_rows, load_cases
+from evaluation.evaluate_judge import parse_judge_json
+from evaluation.evaluate_streaming import _percentile, summarize_results as summarize_stream_results
+from evaluation.gate_config import check_absolute, load_gate_config
+from evaluation.report_summary import build_summary, render_markdown, write_summary
+from trace import clear_trace_id, get_trace_id, log as trace_log, normalize_trace_id, set_trace_id
 
 
 class BaselineCompareTest(unittest.TestCase):
@@ -99,6 +113,144 @@ class EmbeddingCacheTest(unittest.IsolatedAsyncioTestCase):
             await client.embed(["同一个问题"])
             self.assertEqual(len(inner.calls), 2)
             await client.aclose()
+
+
+class GateConfigAndSummaryTest(unittest.TestCase):
+    def test_check_absolute_with_dotted_metric(self):
+        rules = {"hit_rate_min": 0.85, "abstain.false_abstain_rate_max": 0.10}
+        self.assertEqual(check_absolute({"hit_rate": 0.9, "abstain": {"false_abstain_rate": 0.05}}, rules), [])
+        fails = check_absolute({"hit_rate": 0.8, "abstain": {"false_abstain_rate": 0.2}}, rules)
+        self.assertEqual(len(fails), 2)
+
+    def test_gate_config_sections_exist(self):
+        cfg = load_gate_config()
+        for section in ("retrieval", "generation", "guardrails", "streaming", "judge"):
+            self.assertIn(section, cfg)
+            self.assertIn("absolute", cfg[section])
+
+    def test_build_and_write_summary_markdown_and_json(self):
+        report = {"total": 60, "hit_rate": 0.99, "abstain": {"abstain_recall": 0.95},
+                  "by_category": {"a": {}}, "misses": []}
+        base = {"compared": True, "deltas": {"hit_rate": -0.01}, "lines": ["hit_rate: 1.0 -> 0.99"], "failures": []}
+        summary = build_summary("retrieval_eval", report, gate_passed=False,
+                                failures=["hit_rate < 1.0"], baseline_result=base)
+        md = render_markdown(summary)
+        self.assertIn("FAIL", md)
+        self.assertIn("hit_rate", md)
+        self.assertNotIn("by_category", md)
+        with tempfile.TemporaryDirectory() as tmp:
+            report_path = Path(tmp) / "retrieval_eval.json"
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            jp, mp = write_summary(summary, report_path)
+            self.assertTrue(jp.exists() and mp.exists())
+            data = json.loads(jp.read_text(encoding="utf-8"))
+            self.assertEqual(data["failures"], ["hit_rate < 1.0"])
+            self.assertTrue(data["baseline"]["compared"])
+
+
+class BadCaseExportTest(unittest.TestCase):
+    def test_candidate_mapping_and_queries(self):
+        fb = candidate_from_feedback({
+            "feedback_id": 7, "chat_history_id": 9, "member_id": 1, "rating": -1,
+            "comment": " 答非所问 ", "question": "优惠券能叠加吗", "answer": "旧回答",
+            "hit": 1, "degraded": 0, "created_at": "2026-12-20T10:00:00",
+        })
+        self.assertEqual(fb["id"], "fb-7")
+        self.assertEqual(fb["source"], "online_feedback")
+        self.assertTrue(fb["needs_review"])
+        self.assertEqual(fb["feedback_comment"], "答非所问")
+        self.assertIsNone(fb["should_abstain"])
+        hist = candidate_from_history({
+            "chat_history_id": 10, "member_id": 1, "question": "会员积分怎么算",
+            "answer": "降级回答", "hit": 1, "degraded": 1, "created_at": "x",
+        }, "degraded")
+        self.assertEqual(hist["id"], "ch-10")
+        self.assertEqual(hist["source"], "chat_history_degraded")
+        self.assertIn("INTERVAL 7 DAY", feedback_query(7, 10))
+        self.assertIn("h.degraded = 1 OR h.hit = 0", history_query(7, 10, include_degraded=True, include_miss=True))
+        self.assertIsNone(history_query(7, 10, include_degraded=False, include_miss=False))
+
+    def test_build_candidates_dedupes_existing_and_duplicate_questions(self):
+        fb_row = {"feedback_id": 1, "chat_history_id": 2, "member_id": 1, "rating": -1,
+                  "comment": "", "question": "新问题？", "answer": "a", "hit": 1, "degraded": 0, "created_at": "x"}
+        h_rows = [
+            {"chat_history_id": 3, "member_id": 1, "question": "新问题？", "answer": "a", "hit": 0, "degraded": 0},
+            {"chat_history_id": 4, "member_id": 1, "question": "会员积分怎么算？", "answer": "a", "hit": 0, "degraded": 0},
+        ]
+        out, stats = build_candidates(feedback_rows=[fb_row], history_rows=h_rows,
+                                      existing_questions={normalize_question("会员积分怎么算？")})
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["source"], "online_feedback")
+        self.assertEqual(stats["duplicate_skipped"], 1)
+        self.assertEqual(stats["existing_skipped"], 1)
+
+
+class GuardrailEvalTest(unittest.TestCase):
+    def test_all_guardrail_cases_pass(self):
+        rows = load_cases(Path(__file__).resolve().parents[1] / "evaluation" / "guardrail_cases.jsonl")
+        report = evaluate_guardrail_rows(rows)
+        self.assertGreaterEqual(report["total"], 30)
+        self.assertEqual(report["injection_block_recall"], 1.0)
+        self.assertEqual(report["normal_false_positive_rate"], 0.0)
+        self.assertEqual(report["failures"], [])
+
+
+class StreamingAndJudgeTest(unittest.TestCase):
+    def test_stream_summary(self):
+        self.assertEqual(_percentile([1.0, 2.0, 3.0, 4.0], 0.95), 4.0)
+        results = [
+            {"has_done": True, "delta_count": 3, "ttft_s": 1.0, "total_s": 2.0, "degraded": False,
+             "has_citation": True, "error": ""},
+            {"has_done": False, "delta_count": 0, "ttft_s": 0.0, "total_s": 0.5, "degraded": False,
+             "has_citation": False, "error": "timeout"},
+        ]
+        rep = summarize_stream_results(results)
+        self.assertEqual(rep["total"], 2)
+        self.assertEqual(rep["errors"], 1)
+        self.assertEqual(rep["done_rate"], 0.5)
+        self.assertEqual(rep["citation_rate"], 0.5)
+
+    def test_parse_judge_json_variants(self):
+        a = parse_judge_json('{"faithfulness": 4, "relevance": 5, "clarity": 3, "reason": "ok"}')
+        self.assertEqual((a["faithfulness"], a["relevance"], a["clarity"]), (4, 5, 3))
+        b = parse_judge_json('```json\n{"faithfulness": 5, "relevance": 4, "clarity": 5, "reason": "好"}\n```')
+        self.assertEqual(b["faithfulness"], 5)
+        c = parse_judge_json('评审结果：{"faithfulness": 9, "relevance": 0, "clarity": 3, "reason": "x"} 以上')
+        self.assertEqual((c["faithfulness"], c["relevance"]), (5, 1))
+        with self.assertRaises(ValueError):
+            parse_judge_json("not json")
+        with self.assertRaises(ValueError):
+            parse_judge_json('{"faithfulness": 4}')
+
+
+class TraceTest(unittest.TestCase):
+    def tearDown(self):
+        clear_trace_id()
+
+    def test_normalize_and_context_log(self):
+        self.assertEqual(normalize_trace_id("trace-abc-123"), "trace-abc-123")
+        gen = normalize_trace_id("<bad>")
+        self.assertEqual(len(gen), 32)
+        tid = set_trace_id("trace-eval-123456")
+        self.assertEqual(tid, "trace-eval-123456")
+        self.assertEqual(get_trace_id(), tid)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            trace_log("hello")
+        self.assertIn("[trace=trace-eval-123456] hello", buf.getvalue())
+
+    def test_llm_headers_carry_trace_id(self):
+        from llm_client import LLMClient, LLMConfig
+        cfg = LLMConfig(base_url="http://llm.test/v1", api_key="k", model="m", session_header="x-opencode-session")
+        http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+        client = LLMClient(cfg, http_client=http)
+        set_trace_id("trace-llm-123456")
+        headers = client._headers("sess-1")
+        self.assertEqual(headers["X-Trace-Id"], "trace-llm-123456")
+        self.assertEqual(headers["x-opencode-session"], "sess-1")
+        # cleanup (sync test; transport client doesn't need real IO)
+        import asyncio
+        asyncio.run(client.aclose())
 
 
 if __name__ == "__main__":

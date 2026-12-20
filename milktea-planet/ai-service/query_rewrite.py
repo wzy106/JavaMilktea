@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from llm_client import LLMClient, LLMError, get_llm_client
+from trace import log
 
 REWRITE_SYSTEM = (
     "你是检索查询改写器。根据对话历史，把用户最新的追问改写成"
@@ -44,7 +45,7 @@ async def rewrite_query(question: str, history: list[dict], *,
         if rewritten and 2 <= len(rewritten) <= 200:
             return rewritten
     except LLMError as e:
-        print(f"[WARN] query rewrite failed, fallback to original: {e}")
+        log(f"[WARN] query rewrite failed, fallback to original: {e}")
     except Exception as e:
-        print(f"[WARN] query rewrite unexpected error: {e}")
+        log(f"[WARN] query rewrite unexpected error: {e}")
     return question

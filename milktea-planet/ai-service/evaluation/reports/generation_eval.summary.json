@@ -1,0 +1,33 @@
+{
+  "kind": "generation_eval",
+  "generated_at": "2026-12-20T04:11:05+00:00",
+  "total": 60,
+  "gate_passed": true,
+  "failures": [],
+  "metrics": {
+    "total": 60,
+    "multi_turn_cases": 4,
+    "errors": 0,
+    "refusal_accuracy": 1.0,
+    "citation_rate": 0.883,
+    "avg_keyword_coverage": 0.825,
+    "degraded_rate": 0.0,
+    "avg_latency_s": 2.68
+  },
+  "baseline": {
+    "compared": true,
+    "deltas": {
+      "avg_keyword_coverage": 0.0,
+      "citation_rate": 0.0,
+      "degraded_rate": 0.0,
+      "refusal_accuracy": 0.0
+    },
+    "lines": [
+      "avg_keyword_coverage: 0.825 -> 0.825 (Δ +0.0000，允许回退 -0.05)",
+      "citation_rate: 0.883 -> 0.883 (Δ +0.0000，允许回退 -0.05)",
+      "degraded_rate: 0.0 -> 0.0 (Δ +0.0000，允许上升 +0.05)",
+      "refusal_accuracy: 1.0 -> 1.0 (Δ +0.0000，允许回退 -0.05)"
+    ],
+    "failures": []
+  }
+}
