@@ -46,6 +46,9 @@ from telemetry import (
     AI_GUARDRAIL,
     estimate_tokens,
     metrics_response,
+    observe_llm,
+    observe_retrieval,
+    observe_ttft,
     record_llm_usage,
     record_request,
 )
@@ -348,8 +351,12 @@ async def generate_answer(question: str, contexts: list[dict], *, history: list[
     client = get_llm_client()
     if client.config.enabled:
         try:
-            result = await client.chat(build_messages(question, contexts, history=history or []),
-                                       session_id=session_id)
+            llm_started = time.perf_counter()
+            try:
+                result = await client.chat(build_messages(question, contexts, history=history or []),
+                                           session_id=session_id)
+            finally:
+                observe_llm(time.perf_counter() - llm_started)
             record_llm_usage(client.config.model, result.usage.prompt_tokens, result.usage.completion_tokens)
             if result.text:
                 log(f"[LLM] model={client.config.model} usage={result.usage.total_tokens} "
@@ -409,7 +416,9 @@ async def rag_chat(req: ChatRequest):
                                     cached=True, kb_version=kb_version)
             AI_CACHE_LOOKUPS.labels(result="miss").inc()
 
+        retrieval_started = time.perf_counter()
         contexts, r_degraded, r_stage, route = await _retrieve_contexts(q, history, llm_sid)
+        observe_retrieval(time.perf_counter() - retrieval_started)
         if not contexts:
             await rt.sessions.append(member_key, session_id, "user", q)
             await rt.sessions.append(member_key, session_id, "assistant", REFUSAL_TEXT)
@@ -491,7 +500,9 @@ async def rag_chat_stream(req: ChatRequest):
             if cache_key:
                 AI_CACHE_LOOKUPS.labels(result="miss").inc()
 
+            retrieval_started = time.perf_counter()
             contexts, r_degraded, r_stage, route = await _retrieve_contexts(q, history, llm_sid)
+            observe_retrieval(time.perf_counter() - retrieval_started)
             if not contexts:
                 yield _sse({
                     "type": "done", "answer": REFUSAL_TEXT, "sources": [], "hit": False,
@@ -512,9 +523,14 @@ async def rag_chat_stream(req: ChatRequest):
             if client.config.enabled:
                 prompt_messages = build_messages(q, contexts, history=history)
                 stream_usage = LLMUsage()
+                stream_started_llm = time.perf_counter()
+                first_chunk_seen = False
                 try:
                     async for chunk in client.stream_chat(
                             prompt_messages, session_id=llm_sid, usage_out=stream_usage):
+                        if not first_chunk_seen:
+                            first_chunk_seen = True
+                            observe_ttft(time.perf_counter() - stream_started_llm)
                         llm_parts.append(chunk)
                         answer_parts.append(chunk)
                         yield _sse({"type": "delta", "content": chunk})
@@ -529,6 +545,8 @@ async def rag_chat_stream(req: ChatRequest):
                         for i in range(0, len(fallback), 12):
                             yield _sse({"type": "delta", "content": fallback[i:i + 12]})
                             await asyncio.sleep(0.02)
+                finally:
+                    observe_llm(time.perf_counter() - stream_started_llm)
                 # 流式 Token 计量：网关返回 usage 则用真实值；否则按字符近似估算并打 estimated 标记
                 if stream_usage.total_tokens > 0:
                     record_llm_usage(client.config.model,

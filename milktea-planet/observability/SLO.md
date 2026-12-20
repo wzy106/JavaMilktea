@@ -10,7 +10,8 @@
 | 可用性 | 监控目标是否在线 | 99.5% / 30d | `up{job=~"milktea-.*"}` | `MilkTeaTargetDown` |
 | AI 请求成功率 | `status="error"` 占比 | 错误率 < 5% / 5m | `sum(rate(ai_requests_total{status="error"}[5m])) / sum(rate(ai_requests_total[5m]))` | `MilkTeaAiHighErrorRate` |
 | AI 响应延迟 | P95 耗时 | P95 ≤ 10s | `histogram_quantile(0.95, sum by (le) (rate(ai_request_duration_seconds_bucket[5m])))` | `MilkTeaAiHighLatencyP95` |
-| 流式体验 | TTFT（首字） | 评估基线：平均 ≤ 8s、P95 ≤ 12s | `evaluate_streaming.py --gate`（离线/手动小样本） | `gate_thresholds.json → streaming.absolute` |
+| 流式体验 | TTFT（首字） | 评估基线：平均 ≤ 8s、P95 ≤ 12s | 指标：`histogram_quantile(0.95, sum by (le) (rate(ai_ttft_seconds_bucket[5m])))`；离线：`evaluate_streaming.py --gate` | `gate_thresholds.json → streaming.absolute` |
+| 阶段耗时 | 检索 / LLM 耗时 | P95 观察并设阈值告警 | `ai_retrieval_duration_seconds_bucket`、`ai_llm_duration_seconds_bucket` | Grafana 面板 11–14 |
 | 降级率 | 降级响应占比 | ≤ 10% / 5m | `sum(rate(ai_degraded_total[5m])) / sum(rate(ai_requests_total[5m]))` | `MilkTeaAiDegradedRatio`、`MilkTeaAiDegradedSpike` |
 | 网关 AI 质量 | 降级/拒绝/错误速率 | ≤ 0.05/s / 5m | `sum(rate(milktea_ai_chat_requests_total{result=~"degraded\|rejected\|error"}[5m]))` | `MilkTeaGatewayAiFailureSpike` |
 | 护栏误杀 | 正常问题误拦截率 | ≤ 5% | `evaluate_guardrails.py --gate`（35 条确定性用例） | `gate_thresholds.json → guardrails.absolute` |

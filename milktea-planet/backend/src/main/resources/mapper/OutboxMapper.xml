@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.milktea.planet.mapper.OutboxMapper">
+
+    <insert id="insert" parameterType="OutboxMessage" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO outbox_message (message_id, exchange, routing_key, payload, status, retry_count, next_retry_at)
+        VALUES (#{messageId}, #{exchange}, #{routingKey}, #{payload}, #{status}, #{retryCount}, #{nextRetryAt})
+    </insert>
+
+    <select id="selectById" resultType="OutboxMessage">
+        SELECT id, message_id, exchange, routing_key, payload, status, retry_count, next_retry_at, created_at
+        FROM outbox_message
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByMessageId" resultType="OutboxMessage">
+        SELECT id, message_id, exchange, routing_key, payload, status, retry_count, next_retry_at, created_at
+        FROM outbox_message
+        WHERE message_id = #{messageId}
+        LIMIT 1
+    </select>
+
+    <select id="selectDuePending" resultType="OutboxMessage">
+        SELECT id, message_id, exchange, routing_key, payload, status, retry_count, next_retry_at, created_at
+        FROM outbox_message
+        WHERE status = 'PENDING'
+          AND (next_retry_at IS NULL OR next_retry_at &lt;= #{now})
+        ORDER BY id
+        LIMIT #{limit}
+    </select>
+
+    <update id="markSent">
+        UPDATE outbox_message
+        SET status = 'SENT', next_retry_at = NULL
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <update id="markFailed">
+        UPDATE outbox_message
+        SET status = #{status}, retry_count = #{retryCount}, next_retry_at = #{nextRetryAt}
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+</mapper>

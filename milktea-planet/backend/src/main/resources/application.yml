@@ -29,6 +29,8 @@ spring:
     username: ${SPRING_RABBITMQ_USERNAME:admin}
     password: ${SPRING_RABBITMQ_PASSWORD:admin123}
     virtual-host: /
+    connection-timeout: 3s        # Broker 不可用时快速失败，交由 Outbox 中继重试
+    channel-rpc-timeout: 3s
     publisher-confirm-type: correlated
     publisher-returns: true
     template:
@@ -63,6 +65,12 @@ ai:
   service:
     base-url: ${AI_SERVICE_BASE_URL:http://localhost:8000}
     read-timeout-seconds: 10
+
+outbox:
+  max-retries: 5           # 超过后标记 FAILED，需人工/补偿工单处理
+  retry-base-seconds: 5    # 指数退避基数：5,10,20,40,80... 上限 300 秒
+  relay-interval-ms: 5000  # 中继扫描间隔（毫秒）
+  relay-batch-size: 20     # 单轮最多处理条数
 
 management:
   endpoints:

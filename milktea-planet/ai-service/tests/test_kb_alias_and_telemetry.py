@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import httpx
 
 from ai_service import AiRuntime
-from ingest import physical_collection_name
+from ingest import kb_collection_prefix, physical_collection_name
 from telemetry import (
     AI_LLM_USAGE_ESTIMATED,
     estimate_tokens,
@@ -93,6 +93,10 @@ class IngestNamingTest(unittest.TestCase):
     def test_physical_collection_name_requires_version(self):
         with self.assertRaises(ValueError):
             physical_collection_name("milktea_kb_current", "")
+
+    def test_kb_collection_prefix(self):
+        self.assertEqual(kb_collection_prefix("milktea_kb_current"), "milktea_kb_")
+        self.assertEqual(kb_collection_prefix("custom_kb"), "custom_kb_")
 
 
 class QdrantAliasTest(unittest.IsolatedAsyncioTestCase):

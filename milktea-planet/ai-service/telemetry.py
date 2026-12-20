@@ -22,6 +22,19 @@ AI_LLM_COST_CENTS = Counter("ai_llm_cost_cents_total", "Estimated LLM cost (cent
 # 流式未返回 usage 时用字符数近似估算，单独打标便于回溯（避免与真实 usage 混淆）
 AI_LLM_USAGE_ESTIMATED = Counter(
     "ai_llm_usage_estimated_total", "LLM tokens estimated from text (stream without usage)", ["model", "type"])
+# P2 阶段耗时 / 流式首字（用于 Grafana 细化与 SLO）
+AI_TTFT_SECONDS = Histogram(
+    "ai_ttft_seconds", "Time to first streamed token (seconds)",
+    buckets=(0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 20.0),
+)
+AI_RETRIEVAL_DURATION = Histogram(
+    "ai_retrieval_duration_seconds", "Retrieval pipeline latency (seconds)",
+    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0),
+)
+AI_LLM_DURATION = Histogram(
+    "ai_llm_duration_seconds", "LLM call latency (seconds)",
+    buckets=(0.1, 0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0, 60.0),
+)
 
 # 估算单价（分/1K token）。按模型元数据/账单校准：deepseek-v4.1-flash = $0.15 输入 / $0.6 输出 每 1M
 MODEL_PRICE_CENTS_PER_1K = {
@@ -59,6 +72,18 @@ def record_llm_usage(model: str, prompt_tokens: int, completion_tokens: int, *,
     if price:
         AI_LLM_COST_CENTS.labels(model=model).inc(
             prompt_tokens / 1000 * price["prompt"] + completion_tokens / 1000 * price["completion"])
+
+
+def observe_retrieval(seconds: float) -> None:
+    AI_RETRIEVAL_DURATION.observe(max(0.0, seconds))
+
+
+def observe_llm(seconds: float) -> None:
+    AI_LLM_DURATION.observe(max(0.0, seconds))
+
+
+def observe_ttft(seconds: float) -> None:
+    AI_TTFT_SECONDS.observe(max(0.0, seconds))
 
 
 def metrics_response():

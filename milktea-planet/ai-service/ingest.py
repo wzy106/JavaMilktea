@@ -49,6 +49,32 @@ def physical_collection_name(alias: str, version: str) -> str:
     return f"{alias}_{version}"
 
 
+def kb_collection_prefix(alias: str) -> str:
+    """物理知识库集合前缀：milktea_kb_current -> milktea_kb_；自定义别名 -> <alias>_。"""
+    alias = (alias or "").strip()
+    if alias.endswith("_current"):
+        return alias[:-len("_current")] + "_"
+    return alias + "_"
+
+
+async def prune_old_collections(alias: str, *, keep: str | None = None) -> list[str]:
+    """删除别名前缀下的旧版本物理集合（保留当前别名目标 keep / Alias 自身），用于蓝绿发布后清理。"""
+    store = QdrantVectorStore(collection=alias)
+    try:
+        target = keep or await store.get_alias_target(alias)
+        prefix = kb_collection_prefix(alias)
+        removed: list[str] = []
+        for name in await store.list_collections():
+            if name == alias or name == target:
+                continue
+            if name.startswith(prefix):
+                await store.delete_collection(name)
+                removed.append(name)
+        return removed
+    finally:
+        await store.aclose()
+
+
 async def ingest_documents(docs: list[dict], *, store: QdrantVectorStore, embedder: EmbeddingClient,
                            verbose: bool = True) -> int:
     await store.ensure_collection(collection_name=store.collection)
@@ -148,6 +174,8 @@ async def main() -> None:
     parser.add_argument("--switch", metavar="VERSION", default=None,
                         help="不重新入库，仅把 Alias 切换到指定版本对应的物理集合（如 --switch v1 回滚）")
     parser.add_argument("--status", action="store_true", help="查看 Alias 指向与各集合 points_count")
+    parser.add_argument("--prune-old", action="store_true",
+                        help="切换 Alias 后删除同前缀的旧版本物理集合（保留当前目标；确认评估通过后使用）")
     args = parser.parse_args()
 
     alias = (args.alias or os.getenv("QDRANT_COLLECTION", "milktea_kb_current")).strip()
@@ -161,6 +189,9 @@ async def main() -> None:
     if args.switch:
         target = physical_collection_name(alias, args.switch)
         await switch_alias_to(alias, target)
+        if args.prune_old:
+            removed = await prune_old_collections(alias, keep=target)
+            print(f"[ingest] 已清理旧集合：{removed or '(无)'}")
         return
 
     docs = [_as_doc(d) for d in KNOWLEDGE_BASE]
@@ -195,6 +226,9 @@ async def main() -> None:
             return
         await switch_alias_to(alias, physical)
         print(f"[ingest] 完成蓝绿切换：{alias} -> {physical}；回滚可执行 python ingest.py --switch <旧版本>")
+        if args.prune_old:
+            removed = await prune_old_collections(alias, keep=physical)
+            print(f"[ingest] 已清理旧集合：{removed or '(无)'}")
     finally:
         await store.aclose()
         await embedder.aclose()

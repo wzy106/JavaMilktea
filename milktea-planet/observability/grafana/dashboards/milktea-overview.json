@@ -1,124 +1,384 @@
 {
   "uid": "milktea-overview",
   "title": "MilkTea Planet · AI 全栈概览",
-  "tags": ["milktea", "ai", "rag"],
+  "tags": [
+    "milktea",
+    "ai",
+    "rag"
+  ],
   "timezone": "browser",
   "schemaVersion": 39,
   "version": 1,
   "refresh": "10s",
-  "time": { "from": "now-1h", "to": "now" },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
   "panels": [
     {
       "id": 1,
       "type": "stat",
       "title": "AI 请求速率（次/秒）",
-      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "refId": "A", "expr": "sum(rate(ai_requests_total[5m]))" }
+        {
+          "refId": "A",
+          "expr": "sum(rate(ai_requests_total[5m]))"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      }
     },
     {
       "id": 2,
       "type": "stat",
       "title": "答复缓存命中率",
-      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "refId": "A",
           "expr": "sum(rate(ai_cache_lookups_total{result=\"hit\"}[5m])) / clamp_min(sum(rate(ai_cache_lookups_total[5m])), 0.000001)"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      }
     },
     {
       "id": 3,
       "type": "stat",
       "title": "近 5 分钟估算成本（分）",
-      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "refId": "A", "expr": "sum(increase(ai_llm_cost_cents_total[5m]))" }
+        {
+          "refId": "A",
+          "expr": "sum(increase(ai_llm_cost_cents_total[5m]))"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "currencyCNY", "decimals": 4 }, "overrides": [] }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyCNY",
+          "decimals": 4
+        },
+        "overrides": []
+      }
     },
     {
       "id": 4,
       "type": "stat",
       "title": "Java 网关 AI 降级/拒绝（5m）",
-      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "refId": "A", "expr": "sum(increase(milktea_ai_chat_requests_total{result=~\"degraded|rejected|error\"}[5m]))" }
+        {
+          "refId": "A",
+          "expr": "sum(increase(milktea_ai_chat_requests_total{result=~\"degraded|rejected|error\"}[5m]))"
+        }
       ]
     },
     {
       "id": 5,
       "type": "timeseries",
       "title": "AI 请求量（按 endpoint / status）",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "refId": "A", "expr": "sum by (endpoint, status) (rate(ai_requests_total[5m]))" }
+        {
+          "refId": "A",
+          "expr": "sum by (endpoint, status) (rate(ai_requests_total[5m]))"
+        }
       ]
     },
     {
       "id": 6,
       "type": "timeseries",
       "title": "AI 请求 P95 延迟（秒）",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, endpoint) (rate(ai_request_duration_seconds_bucket[5m])))" }
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, endpoint) (rate(ai_request_duration_seconds_bucket[5m])))"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
     },
     {
       "id": 7,
       "type": "timeseries",
       "title": "降级 / 护栏拦截 / 缓存查找（按类型）",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "refId": "A", "expr": "sum by (stage) (rate(ai_degraded_total[5m]))" },
-        { "refId": "B", "expr": "sum by (reason) (rate(ai_guardrail_blocked_total[5m]))" },
-        { "refId": "C", "expr": "sum by (result) (rate(ai_cache_lookups_total[5m]))" }
+        {
+          "refId": "A",
+          "expr": "sum by (stage) (rate(ai_degraded_total[5m]))"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (reason) (rate(ai_guardrail_blocked_total[5m]))"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (result) (rate(ai_cache_lookups_total[5m]))"
+        }
       ]
     },
     {
       "id": 8,
       "type": "timeseries",
       "title": "LLM Token 用量（按 type）与估算量",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "refId": "A", "expr": "sum by (type) (rate(ai_tokens_total[5m]))" },
-        { "refId": "B", "expr": "sum by (type) (rate(ai_llm_usage_estimated_total[5m]))" }
+        {
+          "refId": "A",
+          "expr": "sum by (type) (rate(ai_tokens_total[5m]))"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (type) (rate(ai_llm_usage_estimated_total[5m]))"
+        }
       ]
     },
     {
       "id": 9,
       "type": "timeseries",
       "title": "Java 网关 AI 请求结果 / 用户反馈",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 22 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 22
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "refId": "A", "expr": "sum by (mode, result) (rate(milktea_ai_chat_requests_total[5m]))" },
-        { "refId": "B", "expr": "sum by (rating) (rate(milktea_ai_feedback_total[5m]))" }
+        {
+          "refId": "A",
+          "expr": "sum by (mode, result) (rate(milktea_ai_chat_requests_total[5m]))"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (rating) (rate(milktea_ai_feedback_total[5m]))"
+        }
       ]
     },
     {
       "id": 10,
       "type": "timeseries",
       "title": "Java HTTP 请求 P95（秒）",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 22 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 22
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, uri) (rate(http_server_requests_seconds_bucket[5m])))" }
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, uri) (rate(http_server_requests_seconds_bucket[5m])))"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "流式 TTFT P95（秒）",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 30
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ai_ttft_seconds_bucket[5m])))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "LLM 调用耗时 P95（秒）",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 30
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ai_llm_duration_seconds_bucket[5m])))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "检索阶段耗时 P95（秒）",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 38
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ai_retrieval_duration_seconds_bucket[5m])))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "累计 LLM 估算成本（分）与 Token 速率",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 38
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model) (ai_llm_cost_cents_total)"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (type) (rate(ai_tokens_total[5m]))"
+        }
+      ]
     }
   ]
 }
