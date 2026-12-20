@@ -5,6 +5,8 @@
   - 引用率（答案包含 [1] 等引用编号）
   - 关键信息关键词覆盖率（对 reference_answer 的重要词做粗粒度检查）
   - 降级率、平均耗时
+支持数据集里的多轮样本（含 `history` 字段）：先在同一 session 回放历史用户问题，
+再发送最终追问并评估其回答（历史轮次耗时不计入最终追问延迟）。
 用法：
   python evaluation/evaluate_generation.py --limit 8 --report evaluation/reports/generation_eval.json
 选择真实 LLM 时可加 --base-url http://localhost:8000；若只做离线 mock 也要保证服务已启动。
@@ -18,6 +20,7 @@ import re
 import sys
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,18 +57,29 @@ def main() -> int:
     if args.limit > 0:
         rows = rows[:args.limit]
 
+    run_tag = uuid.uuid4().hex[:8]     # 避免重复运行复用同一 session 导致历史污染
     results = []
     for idx, row in enumerate(rows):
-        t0 = time.time()
+        user_id = 10000 + idx
+        session_id = f"eval-{run_tag}-{idx}"
+        history = row.get("history") or []
+        status = "ok"
+        data = {}
+        final_started = None
         try:
-            resp = _post(args.base_url, row["question"], user_id=10000 + idx, session_id=f"eval{idx}")
+            # 多轮样本：先在同一 session 回放历史用户问题（由服务真实生成助手回答并写入会话）
+            for turn in history:
+                if turn.get("role") == "user" and turn.get("content"):
+                    _post(args.base_url, str(turn["content"]), user_id=user_id, session_id=session_id)
+            final_started = time.time()
+            resp = _post(args.base_url, row["question"], user_id=user_id, session_id=session_id)
             # Python 服务直接返回 ChatResponse；若走 Java 网关则是 Result{code,message,data}，两种都兼容
             data = resp.get("data") if isinstance(resp, dict) and isinstance(resp.get("data"), dict) else (resp or {})
-            status = "ok"
         except Exception as e:
-            data = {}
+            elapsed = round(time.time() - final_started, 2) if final_started else 0.0
             status = f"error:{e}"
-        elapsed = round(time.time() - t0, 2)
+        else:
+            elapsed = round(time.time() - final_started, 2)
         answer = data.get("answer") or ""
         hit = bool(data.get("hit"))
         should_abstain = bool(row.get("should_abstain"))
@@ -79,12 +93,14 @@ def main() -> int:
             "hit": hit, "should_abstain": should_abstain, "refusal_ok": refusal_ok,
             "has_citation": has_citation, "keyword_coverage": round(kw_hit, 3),
             "degraded": data.get("degraded"), "degraded_stage": data.get("degraded_stage"),
+            "multi_turn": bool(history),
             "latency_s": elapsed, "answer_preview": answer[:120],
         })
 
     ok_rows = [r for r in results if r["status"] == "ok"]
     report = {
         "total": len(results),
+        "multi_turn_cases": sum(1 for r in results if r.get("multi_turn")),
         "errors": len(results) - len(ok_rows),
         "refusal_accuracy": round(sum(1 for r in results if r["refusal_ok"]) / max(1, len(results)), 3),
         "citation_rate": round(sum(1 for r in ok_rows if r["has_citation"]) / max(1, len(ok_rows)), 3),

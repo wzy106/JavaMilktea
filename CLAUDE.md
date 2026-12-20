@@ -32,7 +32,7 @@ C:\Users\wzyls\Desktop\JavaLearn\
     │   └── src/main/java/com/milktea/planet/…（64 个主源文件）+ src/test/…（9 个测试类 34 用例）
     ├── ai-service/                  # Python FastAPI + RAG/向量/评估（含 .venv，本地已装依赖）
     │   ├── ai_service.py, knowledge_base.py, llm_client.py, vector_store.py, ingest.py（蓝绿 Alias）… requirements.txt, Dockerfile
-    │   └── tests/（47 个 unittest）、evaluation/（dataset 36 条 + 脚本 + reports）
+    │   └── tests/（47 个 unittest）、evaluation/（dataset 60 条：53 问答 + 7 拒答，含 4 条多轮 + 脚本 + reports）
     ├── frontend/                    # Vue 3 + Vite 6 + Element Plus（按需引入）+ Pinia + Vue Router + Axios
     │   ├── src/api|stores|router|layouts|views|utils, vite.config.js, nginx.conf, Dockerfile
     │   └── package.json, package-lock.json, node_modules/（已安装）, dist/（已构建）
@@ -61,8 +61,8 @@ C:\Users\wzyls\Desktop\JavaLearn\
   - `GET /health`（含 `llm_enabled`、`kb_version`）、`GET /metrics`（Prometheus 指标）、`POST /api/ai/recommend`（仍为规则推荐，未接 LLM）
   - `POST /api/rag/chat`、`POST /api/rag/chat/stream`（SSE）：安全护栏 → 会话历史 → 缓存 → 混合检索（qwen3-embedding-8b + Qdrant + 纯 Python BM25 → RRF → 可选 Rerank）→ Prompt(版本化) → OpenCode Go `deepseek-v4.1-flash` 真模型（流式/非流式）→ 输出清理/引用校验 → Redis 会话/缓存；流式解析 usage chunk、无 usage 时字符近似估算并打 `ai_llm_usage_estimated_total`。
   - 蓝绿知识更新：`ingest.py --version v2 [--no-switch]` 写入物理集合 `milktea_kb_v{N}` → 校验 → 原子切换 Alias `milktea_kb_current`；`--switch v1` 回滚；`--status` 查看。运行时 `active_kb_version()` 优先取 Alias 目标（30s 缓存）作为缓存版本（`kb_version` 字段显示如 `milktea_kb_v1`），Alias 不可用时回退 `KB_VERSION`。
-  - 检索阈值：`VECTOR_MIN_SCORE=0.40`、`BM25_MIN_SCORE=2.0`（按 36 条评估集校准）；BM25 命中分低于阈值会被过滤。
-  - 关键文件：`llm_client.py`、`prompts.py`、`embeddings.py`、`chunking.py`、`vector_store.py`、`ingest.py`、`bm25_index.py`、`fusion.py`、`query_rewrite.py`、`rerank.py`、`context_builder.py`、`retrieval.py`、`guardrails.py`、`session_store.py`、`cache.py`、`rate_limit.py`、`telemetry.py`、`evaluation/`（dataset 36 条）、`tests/`（47 个 unittest）。
+  - 检索阈值：`VECTOR_MIN_SCORE=0.40`、`BM25_MIN_SCORE=2.0`（按 36 条子集校准，扩到 60 条后仍通过）；BM25 命中分低于阈值会被过滤。
+  - 关键文件：`llm_client.py`、`prompts.py`、`embeddings.py`、`chunking.py`、`vector_store.py`、`ingest.py`、`bm25_index.py`、`fusion.py`、`query_rewrite.py`、`rerank.py`、`context_builder.py`、`retrieval.py`、`guardrails.py`、`session_store.py`、`cache.py`、`rate_limit.py`、`telemetry.py`、`evaluation/`（dataset 60 条；`evaluate_generation.py` 支持 `history` 多轮回放）、`tests/`（47 个 unittest）。
   - 未配置 LLM Key 或调用失败 → mock 模板 + `degraded=true`；向量失败 → BM25 → 旧关键词；Rerank 未配置自动跳过。
 - **OpenCode Go 接入（已生效）**：`.env`（已 gitignore，不提交/不打印）配置 `LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1`、`LLM_MODEL=deepseek-v4.1-flash`、`LLM_SESSION_HEADER=x-opencode-session`、`LLM_USER_AGENT=milktea-planet-ai/0.7.0`、`LLM_STREAM_INCLUDE_USAGE=false`；Embedding：`qwen3-embedding-8b`、dimension 1024、`EMBEDDING_SEND_DIMENSIONS=true`（Key 留空自动复用 `LLM_API_KEY`）；阈值/限流/`KB_VERSION`/`KB_VERSION_CACHE_TTL_SECONDS`/`BM25_MIN_SCORE` 等见 `.env`。文档：<https://opencode.ai/docs/console/go/>、模型元数据 <https://opencode.ai/zen/go/v1/models>。套餐定位 coding-agent 流量有额度/滥用监控，勿用于高并发业务。实测 OpenCode Go 流式即使不发 `stream_options` 也会返回 usage chunk，`llm_client.stream_chat` 已解析。
 - **Java 网关 v0.7 增强**：`AiChatRequest.sessionId` 透传；`AiResilienceService` + `Resilience4j`（`@CircuitBreaker/@Retry`，非流式，fallback 返回降级回答；4xx 转 `BusinessException` 不重试不熔断，返回 HTTP 400）；SSE `RagStreamClient` 透传 `X-Trace-Id` 与 `session_id`，收到 done 时写 `chat_history` 并注入 `historyId`；RestTemplate 超时 35s；`/api/ai/chat*` 限流用 Lua 原子 `INCR+EXPIRE`。
@@ -103,7 +103,7 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 - 后端测试：**9 个测试类 34 个用例全部通过**（`JwtUtilsTest` 3、`AiServiceClientTest` 3、`AiResilienceServiceTest` 4、`TokenBlacklistServiceTest` 4、`JwtAuthenticationFilterTest` 3、`AuthControllerTest` 3、`LoginAttemptServiceTest` 5、`FeedbackServiceTest` 5、`ChatHistoryServiceTest` 4）；Python 单元测试 **47 个通过**（`cd ai-service && ./.venv/Scripts/python.exe -m unittest discover -s tests`；覆盖 LLM 重试/流式/usage 解析、Prompt、分块、Embedding、BM25/RRF、护栏、会话/缓存/令牌桶、OpenCode 请求头、Alias/蓝绿命名、Token 估算、KB 版本联动）。
 - 前端构建：Vite 6 成功；Element Plus 由 `unplugin-auto-import` + `unplugin-vue-components` 按需引入，主 chunk 约 129KB（曾 >1MB）。
 - 本地 Python：`ai-service/.venv/Scripts/python.exe`（依赖含 jieba、redis、prometheus-client；Docker 镜像用清华 PyPI 镜像构建）。
-- 评估命令：`docker compose exec -T python-ai python evaluation/evaluate_retrieval.py --gate`（容器内已有 Qdrant/Embedding 环境；当前 36 条）、`evaluation/evaluate_generation.py --limit 15`（需要服务与 LLM Key）；报告在 `ai-service/evaluation/reports/`。
+- 评估命令：`docker compose exec -T python-ai python evaluation/evaluate_retrieval.py --gate`（容器内已有 Qdrant/Embedding 环境；当前 60 条）、`evaluation/evaluate_generation.py --limit 60`（需要服务与 LLM Key，含 4 条多轮回放；耗时较长）；报告在 `ai-service/evaluation/reports/`。
 - 蓝绿入库/回滚：`docker compose exec -T python-ai python ingest.py --status|--version v2|--switch v1`。
 - 已有库升级：`docker compose exec -T mysql mysql -uroot -p123456 milktea_planet < sql/migrations/V2__ai_feedback.sql`。
 - 可选观测栈：`docker compose --profile observability up -d`（Prometheus :9090、Grafana :3000），`docker compose stop prometheus grafana` 关闭。
@@ -137,7 +137,8 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 - 非流式：首次 4.53s `hit=true degraded=false historyId=1`；重复问题 0.03s 缓存命中；流式：`sessionId` 写入 Python 会话（LLEN=4），追问「那优惠券呢？」正确回答 24 小时返还；done 带 `historyId` 并落 `chat_history`；旧参数 `session_id` 兼容。
 - 反馈：`POST /api/ai/feedback` 创建 200 → 改评 -1（comment 持久化）→ rating=2 400 → 他人记录 403 → 不存在 404；`ai_feedback` 表迁移已执行。
 - 蓝绿：`ingest.py --version v1` 真实 Embedding 入库 `milktea_kb_v1`（6 chunk）并自动迁移旧同名物理集合；`--version v2 --no-switch` → `--switch v2` → `--switch v1` 回滚通过；`--status` 显示 Alias `milktea_kb_current → milktea_kb_v1`。
-- 检索评估（36 条）：`Hit/Recall/MRR/NDCG@3=1.000`、`abstain_recall=1.000`、`false_abstain_rate=0.000`、`[GATE PASS]`；响应 `kb_version` 为 `milktea_kb_v1`（Alias 联动）。
+- 检索评估（2026-12-20 扩至 60 条）：`Hit/Recall@3=1.000`、`MRR@3=0.9906`、`NDCG@3=0.993`、`abstain_recall=1.000`（7/7）、`false_abstain_rate=0.000`、`[GATE PASS]`；过程中 1 次向量检索异常自动降级 BM25；响应 `kb_version` 为 `milktea_kb_v1`（Alias 联动）。
+- 生成评估（2026-12-20 扩至 60 条，含 4 条多轮回放，真实 `deepseek-v4.1-flash`）：`errors=0`、`refusal_accuracy=1.000`（7/7）、`citation_rate=0.883`（53/53 有回答题带引用，7 条拒答无引用）、`avg_keyword_coverage=0.825`、`degraded_rate=0.000`、`avg_latency_s=2.68`、`[GATE PASS]`；报告 `evaluation/reports/generation_eval.json`。
 - 流式 usage：日志 `[LLM] stream ... usage=744（来自网关 usage）`；`/metrics` 的 `ai_tokens_total`、`ai_llm_cost_cents_total` 累加。无 usage 时估算路径有单测。
 - 容错：停 `python-ai` → 非流式 200 + `degraded=true`（5.06s）落库，流式返回 `type=error`；重启后 healthy。
 - 观测栈：`--profile observability up -d` 后 Prometheus 三个 target 全部 up，`ai_requests_total`、`ai_tokens_total`、`milktea_ai_chat_requests_total` 有数据；Grafana 11.4.0 自动加载数据源与 `milktea-overview` 看板；验证后已 `docker compose stop prometheus grafana`。
@@ -192,7 +193,7 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 - 测试：Java 9 个测试类 34 用例（含 4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库）；无 Controller/Service 集成测试/Testcontainers；Python 47 个单测。CI workflow 已写但未在 GitHub 实跑。
 - 安全：登出黑名单与登录失败锁定已实现（Redis 不可用时 fail-open）；生产 HTTPS/密钥管理（Vault/KMS）、`/actuator/prometheus` 内网收口、上传边界测试未做；compose 有默认密钥/密码（教学用，Key 在未跟踪的 `.env`）。
 - 发 MQ 失败目前仅 catch 记日志（无 Outbox / 本地消息表补偿）；AI 推荐接口仍是规则推荐（未接 LLM）；`chat_history` 不记录 `session_id`/缓存命中；`/api/ai/chat/stream` 已加前端非流式回退。
-- AI 工程剩余：外部 Rerank 服务未接入（代码就绪，配置 `RERANK_URL` 即启用）；Ragas/LLM-Judge 未接入（评估集已扩到 36 条，生成评估报告仍是 15 条版本）；OpenTelemetry/Jaeger 链路追踪与 Langfuse 未接入；观测栈仅 Prometheus/Grafana（`observability` profile 验证后已停止）；点踩样本自动回流评估集脚本未做；蓝绿旧集合需手动清理。后端/前端/Python 版本号仍为 0.7.0。
+- AI 工程剩余：外部 Rerank 服务未接入（代码就绪，配置 `RERANK_URL` 即启用）；Ragas/LLM-Judge 未接入（评估集已扩到 60 条，含 4 条多轮；生成评估已同步重跑）；OpenTelemetry/Jaeger 链路追踪与 Langfuse 未接入；观测栈仅 Prometheus/Grafana（`observability` profile 验证后已停止）；点踩样本自动回流评估集脚本未做；蓝绿旧集合需手动清理。后端/前端/Python 版本号仍为 0.7.0。
 - 前端：无管理员后台页、无 AI 推荐展示页、无 404 页；Element Plus 已按需引入。
 - 业务：一次订单只能下一种饮品×数量，无购物车多商品；优惠券/积分表与消费者已通但下单未使用券/积分；订单状态无 `MAKING/DONE` 流转接口、无退款；定时任务多实例未加 ShedLock/XXL-JOB。
 

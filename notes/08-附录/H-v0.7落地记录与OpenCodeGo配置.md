@@ -23,7 +23,7 @@
 | **反馈闭环** | `ai_feedback` 表（唯一索引 `chat_history_id + member_id` 幂等 upsert）；`POST /api/ai/feedback`（rating ∈ {1,-1}、校验记录归属）；前端 AI 客服气泡加 👍/👎；迁移脚本 `sql/migrations/V2__ai_feedback.sql` | `FeedbackService.java`、`FeedbackMapper.xml`、`AiChatController.java`、`AiChatView.vue` |
 | **蓝绿 Alias** | `ingest.py` 支持 `--version / --no-switch / --switch / --status / --alias / --collection`；物理集合 `milktea_kb_v{N}`，Alias `milktea_kb_current` 原子切换；首次自动迁移旧版同名物理集合；`QdrantVectorStore` 增加 Alias 查询/切换/删除集合能力 | `ingest.py`、`vector_store.py` |
 | **缓存版本联动** | `AiRuntime.active_kb_version()` 优先取 Qdrant Alias 指向的物理集合名作为 `kb_version`（30s 短缓存，`KB_VERSION_CACHE_TTL_SECONDS`），切 Alias 后旧缓存自动失效；Alias 不可用时回退 `KB_VERSION` 环境变量 | `ai_service.py` |
-| **检索阈值校准** | 新增 `BM25_MIN_SCORE=2.0`，过滤仅由「一张/去」等弱重合词触发的噪声命中（36 条评估：相关题 top1 ≥2.63，误命中题 1.64） | `retrieval.py` |
+| **检索阈值校准** | 新增 `BM25_MIN_SCORE=2.0`，过滤仅由「一张/去」等弱重合词触发的噪声命中（36 条子集校准：相关题 top1 ≥2.63，误命中题 1.64；扩到 60 条后仍通过全部评估） | `retrieval.py` |
 | **流式 Token 计量** | `stream_chat` 解析流末尾 `usage` chunk（实测 OpenCode Go 即使关闭 `stream_options` 也会返回 usage）；无 usage 时按 CJK 1 token/字、ASCII 4 字符/token 近似估算，并单独打点 `ai_llm_usage_estimated_total` | `llm_client.py`、`telemetry.py`、`ai_service.py` |
 | **Java 可观测** | 引入 `micrometer-registry-prometheus`，暴露 `/actuator/prometheus`；自定义指标 `milktea_ai_chat_requests_total{mode,result}`、`milktea_ai_feedback_total{rating}`；Grafana 告警接口的指标名可在面板直接查询 | `pom.xml`、`application.yml`、`AiMetrics.java`、`SecurityConfig.java` |
 | **可选观测栈** | Compose 新增 `profiles: ["observability"]` 的 Prometheus v3.1.0 + Grafana 11.4.0；自动配置抓取目标、告警规则、数据源与「MilkTea Planet · AI 全栈概览」看板 | `docker-compose.yml`、`observability/` |
@@ -42,7 +42,8 @@
 | 流式 + 多轮 | `sessionId` 经前端→Java→Python 生效（Redis 会话 LLEN=4）；先问退款再追问「那优惠券呢？」正确答 24 小时内返还；done 含 `historyId` 并落库；旧参数 `session_id` 兼容 |
 | 反馈闭环 | 提交 200 → 改为 -1 且 comment 持久化（upsert）→ rating=2 返回 400 → 评价他人记录 403 → 不存在记录 404 |
 | 蓝绿入库 | `ingest.py --version v1` 用真实 Embedding 重建 `milktea_kb_v1`（6 chunk）并自动迁移旧同名物理集合；`--version v2 --no-switch` → `--switch v2` → `--switch v1` 回滚均成功；`--status` 可查 |
-| 检索评估 | 36 条金标：`Hit/Recall/MRR/NDCG@3=1.000`，`abstain_recall=1.000`，`false_abstain_rate=0.000`，`[GATE PASS]`（报告已更新 `evaluation/reports/retrieval_eval.json`） |
+| 检索评估 | 60 条金标：`Hit/Recall@3=1.000`、`MRR@3=0.9906`、`NDCG@3=0.993`，`abstain_recall=1.000`（7/7）、`false_abstain_rate=0.000`，`[GATE PASS]`（报告已更新 `evaluation/reports/retrieval_eval.json`） |
+| 生成评估 | 60 条（含 4 条多轮回放，真实 `deepseek-v4.1-flash`）：`errors=0`、`refusal_accuracy=1.000`（7/7）、`citation_rate=0.883`（53/53 有回答题带引用）、`avg_keyword_coverage=0.825`、`degraded_rate=0.000`、`avg_latency_s=2.68`，`[GATE PASS]`（报告已更新 `evaluation/reports/generation_eval.json`） |
 | 运行期 KB 版本 | 响应 `kb_version` 为 Alias 指向的 `milktea_kb_v1`（而非仅环境变量），缓存 key 随之变化 |
 | 流式 usage | 日志 `[LLM] stream ... usage=744（来自网关 usage）`；`/metrics` 中 `ai_tokens_total`、`ai_llm_cost_cents_total` 正常累加；无 usage 时估算路径由单测覆盖 |
 | 容错 | 停 `python-ai`：非流式返回 200 + `degraded=true`（5.06s）并落库；流式返回 `{"type":"error",...}`；重启后 healthy |
@@ -72,6 +73,51 @@ docker compose stop prometheus grafana
 docker compose exec -T python-ai python -m unittest discover -s tests -v     # 47
 cd backend && ./mvnw -B test                                                  # 34
 ```
+
+### 0.4 评估集扩充到 60 条与重跑（2026-12-20）
+
+在 36 条基础上继续扩充到 **60 条**（`ai-service/evaluation/dataset.jsonl`）：
+
+| 维度 | 分布 |
+| :--- | :--- |
+| 总量 | 60 条 = 53 条知识问答 + 7 条应拒答；新增 q037–q060 |
+| 文档覆盖 | KB001 10、KB002 11、KB003 9、KB004 8、KB005 8、KB006 9 |
+| 业务分类 | 积分 10、优惠券 11、会员 7、配送 9、订单 5、退款 3、甜度 8、拒答 7 |
+| 难度 | easy 30、medium 22、**hard 8**（如 25.8 元订单得 25 积分、28+5 元不可用满 30 减 5、500 元是银卡 95 折） |
+| 多轮样本 | **4 条**（q053–q056，带 `history` 字段：退款→「那我的优惠券会退回来吗？」、积分→有效期、会员等级→会员日折扣、配送范围→雨天时效） |
+| 评估脚本 | `evaluate_generation.py` 增加多轮回放：同一 session 先回放历史用户问题再问最终追问；随机 `run_tag` 会话 ID 避免重复运行历史污染；报告增加 `multi_turn_cases` 与逐条 `multi_turn` |
+
+**检索评估（60 条，真实 Embedding + Qdrant + 真实 LLM 改写；K=3）**：
+
+```text
+total=60  Hit Rate@3=1.000  Recall@3=1.000  MRR@3=0.9906  NDCG@3=0.993
+abstain_recall=1.000（7/7）  false_abstain_rate=0.000  misses=[]
+[GATE PASS]
+```
+
+> 过程中出现 1 次向量检索异常并自动降级 BM25（说明降级链生效，未影响门禁）；1 条配送题相关文档排在第 2 位，故 MRR/NDCG 略低于 1.0。完整、真实的评估比“全 1.0”更能暴露问题。
+
+**生成评估（60 条，真实 `deepseek-v4.1-flash`，经 Python `/api/rag/chat`）**：
+
+```text
+total=60  multi_turn_cases=4  errors=0
+refusal_accuracy=1.000（60/60；7 条拒答全部 hit=false）
+citation_rate=0.883（53/53 条有回答题带 [n] 引用；7 条拒答无引用）
+avg_keyword_coverage=0.825  degraded_rate=0.000  avg_latency_s=2.68
+[GATE PASS]
+```
+
+- 4 条多轮样本 q053–q056 全部 `hit=true` 且带引用，例如 q053 回答「整单取消后，未过期的优惠券将在 24 小时内返还到您的账户 [1]」。
+- 关键词覆盖较低的是一些同义改写题（如 q024「下雨天配送要多久？」回答「预计最长约 60 分钟」），不影响正确性与引用。
+
+复现命令：
+
+```bash
+docker compose exec -T python-ai python evaluation/evaluate_retrieval.py --gate
+docker compose exec -T python-ai python evaluation/evaluate_generation.py --gate   # 真实 LLM 顺序调用，耗时较长
+```
+
+> 真实 Embedding 逐条调用耗时较长（60 条检索评估约十余分钟），生成评估约数分钟。
 
 ---
 
@@ -155,7 +201,7 @@ cd backend && ./mvnw -B test                                                  # 
 
 | 文件 | 内容 |
 | :--- | :--- |
-| `evaluation/dataset.jsonl` | **v0.7.0 核心时 15 条；2026-12-20 扩充到 36 条**（31 条知识问答 + 5 条应拒答）；含 `reference_answer`、`relevant_doc_ids`、`category`、`difficulty`、`should_abstain` |
+| `evaluation/dataset.jsonl` | **v0.7.0 核心时 15 条；2026-12-20 先扩到 36 条，再扩到 60 条**（53 条知识问答 + 7 条应拒答；含 8 条 hard、4 条带 `history` 的多轮追问）；含 `reference_answer`、`relevant_doc_ids`、`category`、`difficulty`、`should_abstain` |
 | `evaluation/metrics.py` | `Hit Rate@K`、`Recall@K`、`MRR@K`、`NDCG@K`、拒答正确率（`abstain_recall` / `false_abstain_rate`） |
 | `evaluation/evaluate_retrieval.py` | 真实 Qdrant + Embedding + 混合检索评估；`--gate` 门禁（Hit≥0.85、误拒答≤0.10、拒答召回≥0.80）；支持 `--report` JSON |
 | `evaluation/evaluate_generation.py` | 经 RAG HTTP 接口采样生成评估：拒答正确率、引用率、关键词覆盖率、降级率、平均延迟；兼容 Python 直连与 Java `Result` 包裹响应 |
@@ -169,14 +215,14 @@ abstain_recall=1.000  false_abstain_rate=0.000  misses=[]
 [GATE PASS]
 ```
 
-**生成评估结果（15 条，真实 `deepseek-v4.1-flash`，经 Python `/api/rag/chat`）**：
+**生成评估结果（历史：15 条，2026-12-19；最新 60 条结果见第 0.4 节，真实 `deepseek-v4.1-flash`，经 Python `/api/rag/chat`）**：
 
 ```text
 errors=0  refusal_accuracy=1.000  citation_rate=0.867（13/13 有回答的题均带 [n] 引用；2 条拒答题无引用）
 avg_keyword_coverage=0.817  degraded_rate=0.000  avg_latency=5.14s
 ```
 
-> 说明：生成评估未接入 Ragas（需额外 evaluator LLM + embeddings 依赖与调用预算）；当前用"拒答正确率 + 引用率 + 关键词覆盖"作为轻量 CI 冒烟指标。评估集仅 15 条，规模较小，后续应把线上点踩/未命中问题持续补入。
+> 说明：生成评估未接入 Ragas（需额外 evaluator LLM + embeddings 依赖与调用预算）；当前用"拒答正确率 + 引用率 + 关键词覆盖"作为轻量 CI 冒烟指标。（2026-12-20 评估集已扩至 36 → 60 条并重跑，含 4 条多轮追问，结果见第 0.4 节；后续继续把线上点踩/未命中问题补入。）
 
 ### P5 Prompt / 多轮会话 / 安全护栏（第 31 课）✅
 
@@ -276,7 +322,7 @@ docker compose exec -T python-ai python ingest.py --switch v2
 docker compose exec -T python-ai python ingest.py --status
 # 也可直接：docker compose exec -T python-ai python ingest.py --version v1（构建成功后自动切 Alias）
 
-# 4) 检索评估（真实向量 + Qdrant），带门禁（当前 36 条）
+# 4) 检索评估（真实向量 + Qdrant），带门禁（当前 60 条）
 docker compose exec -T python-ai python evaluation/evaluate_retrieval.py --gate
 
 # 5) 生成评估（需要服务已启动、LLM 已配置）
@@ -297,7 +343,7 @@ docker compose up -d --build
 ## 5. 仍待完善（按优先级，更新于 2026-12-20）
 
 1. **Rerank 服务接入**：配置 `RERANK_URL` 后按评估集校准 `RERANK_MIN_SCORE`，对比 RRF-only 与 Rerank 的 Hit/MRR/生成质量/延迟。
-2. **评估扩样与 Ragas**：评估集已 15 → **36 条**；继续扩充到 50~100+（线上点踩坏例回流，反馈数据已落 `ai_feedback`）；接入 Ragas/LLM-as-Judge 做 Faithfulness/Context Precision；向量/BM25 阈值与分块参数做消融（`BM25_MIN_SCORE` 已按 36 条校准）。
+2. **评估扩样与 Ragas**：评估集已 15 → 36 → **60 条**（53 知识问答 + 7 拒答，含 8 hard、4 多轮；覆盖全部 6 篇文档）；继续扩充到 100+（线上点踩坏例回流，反馈数据已落 `ai_feedback`）；接入 Ragas/LLM-as-Judge 做 Faithfulness/Context Precision；向量/BM25 阈值与分块参数做消融（`BM25_MIN_SCORE` 已按 36 条子集校准，扩集后仍通过）。
 3. ~~知识库版本与蓝绿~~ ✅（2026-12-20）：`ingest.py --version/--no-switch/--switch/--status` + Qdrant Alias 原子切换 + `active_kb_version()` 与缓存自动联动；旧集合需手动清理。
 4. **完整可观测栈**：✅ Prometheus/Grafana 可选 profile、告警规则、Grafana 看板、Java Micrometer 自定义指标已补；**未做**：OpenTelemetry/Jaeger 链路追踪、Langfuse、更细的 TTFT/模型成本面板。
 5. **反馈闭环**：✅ `ai_feedback` 表 + `POST /api/ai/feedback` + 前端 👍/👎 + 幂等 upsert + 指标；**未做**：点踩样本自动导出/回流评估集的脚本与后台处理。
