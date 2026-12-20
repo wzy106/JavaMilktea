@@ -24,6 +24,19 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from evaluation.baseline import compare_with_baseline, load_baseline  # noqa: E402
+
+GENERATION_MAX_DROP = {
+    "refusal_accuracy": 0.05,
+    "citation_rate": 0.05,
+    "avg_keyword_coverage": 0.05,
+}
+GENERATION_MAX_RISE = {
+    "degraded_rate": 0.05,
+}
 
 
 def _post(base_url: str, question: str, user_id: int, session_id: str, timeout: int = 90) -> dict:
@@ -50,6 +63,8 @@ def main() -> int:
     parser.add_argument("--dataset", default=str(ROOT / "evaluation" / "dataset.jsonl"))
     parser.add_argument("--limit", type=int, default=0, help="只跑前 N 条（0=全部）")
     parser.add_argument("--report", default=str(ROOT / "evaluation" / "reports" / "generation_eval.json"))
+    parser.add_argument("--baseline", default=str(ROOT / "evaluation" / "baselines" / "generation_eval.json"))
+    parser.add_argument("--no-baseline", action="store_true", help="不做基线回退对比（mock/调试用）")
     parser.add_argument("--gate", action="store_true")
     args = parser.parse_args()
 
@@ -118,6 +133,18 @@ def main() -> int:
         out = Path(args.report)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
+
+    baseline_path = None if (args.no_baseline or args.limit > 0) else args.baseline
+    baseline = load_baseline(baseline_path)
+    if baseline_path and baseline is None:
+        print(f"[BASELINE] 未找到基线文件：{baseline_path}（跳过基线对比）")
+    base_res = compare_with_baseline(
+        report, baseline, max_drop=GENERATION_MAX_DROP, max_rise=GENERATION_MAX_RISE,
+        total_mismatch_fails=args.limit == 0,
+    )
+    for line in base_res["lines"]:
+        print(f"[BASELINE] {line}")
+
     if args.gate:
         failures = []
         if report["errors"] > 0:
@@ -126,10 +153,11 @@ def main() -> int:
             failures.append(f"refusal_accuracy={report['refusal_accuracy']}<0.8")
         if report["citation_rate"] < 0.7:
             failures.append(f"citation_rate={report['citation_rate']}<0.7")
+        failures.extend(base_res["failures"])
         if failures:
             print("[GATE FAIL] " + "; ".join(failures))
             return 1
-        print("[GATE PASS]")
+        print("[GATE PASS]" + (" baseline=OK" if base_res["compared"] else ""))
     return 0
 
 

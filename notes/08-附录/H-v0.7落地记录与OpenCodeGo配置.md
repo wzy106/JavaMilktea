@@ -34,7 +34,7 @@
 
 | 验证项 | 结果 |
 | :--- | :--- |
-| 单元测试 | Python **47/47**；Java **34/34**（9 个测试类） |
+| 单元测试 | Python **55/55**；Java **34/34**（9 个测试类） |
 | 构建 | 后端 `mvn package` ✅；前端 `npm run build` ✅（Vite 6，无 chunk 体积告警）；`docker compose config -q` ✅ |
 | 登录锁定 | 连续 5 次错误密码 401，第 6 次 429；清理计数后恢复 401 |
 | 登出黑名单 | 登出后旧 Token 访问 `/api/orders/my` 401，另一有效 Token 仍 200 |
@@ -70,7 +70,7 @@ docker compose --profile observability up -d
 docker compose stop prometheus grafana
 
 # 测试
-docker compose exec -T python-ai python -m unittest discover -s tests -v     # 47
+docker compose exec -T python-ai python -m unittest discover -s tests -v     # 55
 cd backend && ./mvnw -B test                                                  # 34
 ```
 
@@ -118,6 +118,29 @@ docker compose exec -T python-ai python evaluation/evaluate_generation.py --gate
 ```
 
 > 真实 Embedding 逐条调用耗时较长（60 条检索评估约十余分钟），生成评估约数分钟。
+
+### 0.5 P0 Loop 工程脚手架（2026-12-20）
+
+| 项 | 实现 | 实测 |
+| :--- | :--- | :--- |
+| `scripts/verify.sh` | Python 编译 + `ingest.py --dry-run` + 单测 → Java 单测 → 前端构建 → Compose 配置校验 | 本机约 **88s**，无外部 API |
+| `scripts/eval.sh --mock` | 本地伪 Embedding + mock 模板答案（无外部 Key）；可选 `--retrieval-only`/`--generation-only`；需 Qdrant 可用于检索评估 | 约 **24s**；mock 检索 Hit=0.9434、误拒答 0.0566、拒答召回 1.0；mock 生成拒答准确率 0.95、引用率 0.833 |
+| `scripts/eval.sh --real` | 在 `python-ai` 容器内跑真实 OpenCode Go；自动回写 `reports/` 并对比基线；支持 `--no-baseline`、`--concurrency N` | 60 条检索：并发 4 首次约 **24s**（60 次真实 Embedding）、缓存命中后约 **13s**（仍含 4 条多轮 LLM 改写）；基线对比 `baseline=OK` |
+| 检索并发 + 缓存 | `evaluate_retrieval.py --concurrency`（默认 4）；`evaluation/embedding_cache.py` 磁盘缓存 `evaluation/.cache/embeddings.json`（已 `.gitignore`，约 1.4MB） | 第二次评估 Embedding 命中 60 条、新请求 0 条；大幅缩短循环反馈时间 |
+| 基线回退门禁 | `evaluation/baseline.py` + `evaluation/baselines/{retrieval_eval,generation_eval}.json`；检索/生成门禁同时检查绝对阈值与相对基线回退；样本数变化强制更新基线（`--no-baseline` 仅 mock/调试） | 新增 8 个单测覆盖下降/上升回退、嵌套指标路径、样本数不一致、缓存复用与模型隔离；真实运行输出 `[BASELINE]` 差值并 `baseline=OK` |
+| mock 答案引用 | `_mock_answer` 为每条参考片段加 `[n]` 编号，使无 LLM 时也能通过引用率门禁 | mock 生成评估 `[GATE PASS]` |
+| CI | `.github/workflows/ci.yml` ai-service job 增加 `qdrant/qdrant:v1.12.4` service 与 `../scripts/eval.sh --mock` 步骤 | YAML 已用 PyYAML 校验；本机用同等 Qdrant/脚本命令模拟通过；**仍未在 GitHub 实跑** |
+
+常用命令：
+
+```bash
+cd C:\Users\wzyls\Desktop\JavaLearn\milktea-planet
+./scripts/verify.sh                 # 快速验证：单测 + 前端构建 + Compose 校验（约 88s）
+./scripts/eval.sh --mock            # 离线 mock 评估（约 24s；需 Qdrant 运行）
+./scripts/eval.sh --real            # 真实评估（先 --retrieval-only 更快；会更新 reports 并对比基线）
+./scripts/eval.sh --real --retrieval-only --no-baseline
+# 清理评估缓存：rm -rf ai-service/evaluation/.cache/
+```
 
 ---
 
@@ -262,7 +285,7 @@ avg_keyword_coverage=0.817  degraded_rate=0.000  avg_latency=5.14s
 
 ### P8 交付（部分）
 
-- 新增根目录 `.github/workflows/ci.yml`：后端 `./mvnw verify`、前端 `npm ci && npm run build`、Python 编译+单测（2026-12-20 更新为 47 个 + `ingest.py --dry-run`，禁用 Redis、不依赖外部 Key）、Compose 配置校验（**未在 GitHub 实际运行**）。
+- 新增根目录 `.github/workflows/ci.yml`：后端 `./mvnw verify`、前端 `npm ci && npm run build`、Python 编译+单测（2026-12-20 更新为 55 个 + `ingest.py --dry-run` + Qdrant service 与 `../scripts/eval.sh --mock`，禁用 Redis、不依赖外部 Key）、Compose 配置校验（**未在 GitHub 实际运行**，本机同命令模拟通过）。
 - `docker-compose.yml` 扩展：新增 Qdrant、`python-ai` 依赖 qdrant/redis、注入 Redis/Qdrant/评估/限流/Rerank 环境变量；`KB_VERSION`（2026-12-20 增加 `KB_VERSION_CACHE_TTL_SECONDS`、`BM25_MIN_SCORE` 与可选 `observability` profile）。
 - 未做：Kubernetes/灰度发布自动化、知识库管理后台、HTTPS。
 - ~~反馈 👍/👎 接口与表、自动蓝绿 Alias 切换~~（2026-12-20 已补，见第 0 节）。
@@ -310,7 +333,7 @@ AI_RATE_GLOBAL_PER_SECOND=20
 ```bash
 cd C:\Users\wzyls\Desktop\JavaLearn\milktea-planet
 
-# 1) Python 单元测试（47 个）
+# 1) Python 单元测试（55 个）
 cd ai-service && ./.venv/Scripts/python.exe -m unittest discover -s tests -v
 
 # 2) 单元测试（容器内版本）
@@ -350,7 +373,7 @@ docker compose up -d --build
 6. **流式 Token 计量**：✅ 解析流式 usage chunk（实测 OpenCode Go 会返回）+ 无 usage 时字符近似估算并单独打标；**未做**：平台账单对账。
 7. **安全加固**：✅ 登录失败限流/锁定（5 次/15 分钟）、JWT 登出黑名单（jti）、Actuator 仅暴露 health/info/prometheus、Java 限流 Lua 原子化；**未做**：生产密钥管理（Vault/KMS）、HTTPS、上传边界与原生 HTML 输出测试、`/actuator/prometheus` 内网收口。
 8. **交付**：未做 Kubernetes/Helm、CI 在 GitHub 实跑、镜像扫描、备份恢复演练、压测（k6）与 SLO 门禁。
-9. **工程一致性**：✅ Java 测试 3 → **34 个**（4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库），Python 47 个；**未做**：Controller/Testcontainers 集成测试。
+9. **工程一致性**：✅ Java 测试 3 → **34 个**（4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库），Python 55 个；**未做**：Controller/Testcontainers 集成测试。
 10. **功能遗留**：AI 推荐仍为规则推荐（未接 LLM）；前端无 404 页/管理后台/推荐页；发 MQ 失败无 Outbox 补偿；流式记录不落 `session_id` 列；版本号仍 0.7.0。
 
 ---

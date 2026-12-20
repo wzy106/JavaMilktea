@@ -43,6 +43,11 @@ jobs:
 
   ai-service:
     runs-on: ubuntu-latest
+    services:
+      qdrant:
+        image: qdrant/qdrant:v1.12.4
+        ports:
+          - 6333:6333
     defaults:
       run:
         working-directory: milktea-planet/ai-service
@@ -65,6 +70,11 @@ jobs:
           python -m compileall -q ai_service.py llm_client.py prompts.py chunking.py embeddings.py vector_store.py ingest.py retrieval.py bm25_index.py fusion.py rerank.py query_rewrite.py context_builder.py guardrails.py session_store.py cache.py rate_limit.py telemetry.py evaluation
           python ingest.py --dry-run
           python -m unittest discover -s tests -v
+      - name: Mock evaluation gate (retrieval + generation, no external keys)
+        env:
+          QDRANT_URL: http://localhost:6333
+          PYTHON_BIN: python
+        run: ../scripts/eval.sh --mock
 
   compose-config:
     runs-on: ubuntu-latest

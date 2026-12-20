@@ -273,9 +273,9 @@ async def _check_rate_limit(member_key) -> None:
 
 def _mock_answer(contexts: list[dict]) -> str:
     parts = []
-    for doc in contexts:
+    for i, doc in enumerate(contexts, start=1):
         sentences = [s for s in re.split(r"(?<=[。；])", doc.get("content", "")) if s.strip()]
-        parts.append(f"{doc.get('title', '未知来源')}：{''.join(sentences[:2])}")
+        parts.append(f"[{i}] {doc.get('title', '未知来源')}：{''.join(sentences[:2])}")
     return "根据门店知识库，为您解答如下：\n" + "\n".join(f"- {p}" for p in parts) + "\n（如需进一步帮助，请联系人工客服）"
 
 

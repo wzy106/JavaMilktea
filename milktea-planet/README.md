@@ -146,8 +146,9 @@ milktea-planet/
 
 - 后端：`./mvnw clean package` ✅ —— **64 个 Java 主源文件**编译通过，**9 个测试类 34 个用例全部通过**（`JwtUtilsTest` 3、`AiServiceClientTest` 3、`AiResilienceServiceTest` 4、`TokenBlacklistServiceTest` 4、`JwtAuthenticationFilterTest` 3、`AuthControllerTest` 3、`LoginAttemptServiceTest` 5、`FeedbackServiceTest` 5、`ChatHistoryServiceTest` 4），产出 `backend/target/milktea-planet-backend-0.7.0.jar`（Spring Boot 可执行 JAR）。
 - 前端：`npm ci && npm run build` ✅ —— Vite 6 生产构建成功，产出 `frontend/dist/`；Element Plus 改为 **`unplugin-auto-import` + `unplugin-vue-components` 按需引入**，主 chunk 从 >1MB 降至约 129KB（无体积告警）。
-- Python：`python -m py_compile` ✅ + **47 个 unittest 全部通过**（原 32 个 + 流式 usage 解析、Alias/蓝绿命名、Token 估算、KB 版本联动 15 个）。
+- Python：`python -m py_compile` ✅ + **55 个 unittest 全部通过**（原 32 个 + 流式 usage 解析、Alias/蓝绿命名、Token 估算、KB 版本联动 15 个 + 基线对比/Embedding 缓存 8 个）。
 - Compose：`docker compose config -q` ✅ 配置校验通过（含 `observability` profile）。
+- 统一脚本：`./scripts/verify.sh` ✅（Python 55 + Java 34 + 前端构建 + Compose 校验，本机约 88s）；`./scripts/eval.sh --mock` ✅（本地离线 mock 评估约 24s）；`./scripts/eval.sh --real --retrieval-only` ✅（并发 4 + 缓存命中后约 13s，基线对比 `baseline=OK`）。
 - 接入真实 OpenCode Go + Qdrant：Embedding 入库 6 chunk、检索评估 60 条 Hit/Recall@3 = 1.000、MRR@3 = 0.991、NDCG@3 = 0.993（拒答召回 1.000、误拒答 0）、全栈端到端验证通过（见下节）。
 
 ## 容器端到端联调记录（Docker Desktop）
@@ -233,7 +234,7 @@ milktea-planet/
 | **P5 护栏/多轮** | `guardrails.py`（注入检测/脱敏/输出清理/引用校验）、`session_store.py`（Redis 6 条/TTL30min，内存兜底）、Java/前端透传 `sessionId`（兼容 `session_id`） | 多轮追问正确指代；注入请求返回 HTTP 400；流式多轮经 `sessionId` 参数生效（已修复前端参数名不一致） |
 | **P6 缓存/限流/容错** | `cache.py`（版本化精确缓存）、`rate_limit.py`（Redis Lua 令牌桶）、`KB_VERSION` + Qdrant Alias 蓝绿；Java `AiResilienceService`（Resilience4j 熔断/重试/fallback，4xx 不重试）；Java 限流改 Lua 原子计数 | 同问题缓存 **4.53s→0.03s**；蓝绿 v2 构建→切换→回滚 v1 成功；停 Python 后 Java 返回 `degraded=true` 友好兜底 |
 | **P7 可观测** | `telemetry.py` + `/metrics`（请求/延迟/降级/缓存/护栏/Token/成本/`ai_llm_usage_estimated_total`）；Java Micrometer `/actuator/prometheus`；Compose `observability` profile（Prometheus + Grafana + 告警规则 + 自动看板） | Prometheus 三个 target 全部 up，`ai_requests_total` / `ai_tokens_total` / `milktea_ai_chat_requests_total` 可查；Grafana 自动加载「MilkTea Planet · AI 全栈概览」看板 |
-| **P8 交付** | Compose 7 服务全栈 + 可选观测栈；`.github/workflows/ci.yml`（未在 GitHub 实跑）；Dockerfile Maven/PyPI 镜像与 BuildKit 缓存；**47 个 Python 单测 + 34 个 Java 单测** | `docker compose up -d --build` 全栈健康；后端/前端/Python 测试全部通过 |
+| **P8 交付** | Compose 7 服务全栈 + 可选观测栈；`.github/workflows/ci.yml`（含 Qdrant 服务 + `scripts/eval.sh --mock`，本地已验证同等步骤，未在 GitHub 实跑）；Dockerfile Maven/PyPI 镜像与 BuildKit 缓存；**55 个 Python 单测 + 34 个 Java 单测**；`scripts/verify.sh`、`scripts/eval.sh` | `docker compose up -d --build` 全栈健康；后端/前端/Python 测试全部通过；统一脚本验证通过 |
 
 ### 2026-12-20 增补（v0.7.0 迭代）
 
@@ -245,7 +246,7 @@ milktea-planet/
 - **流式计量**：`LLMClient.stream_chat` 支持解析流末尾 usage chunk（实测 OpenCode Go 即使不发 `stream_options` 也会返回 usage）；无 usage 的网关按字符近似估算并打 `estimated` 指标。
 - **观测栈**：Java 增加 `micrometer-registry-prometheus` 与自定义 AI 指标；`observability/` 提供 Prometheus 抓取配置、告警规则、Grafana 数据源/看板自动配置。
 - **前端**：流式失败（非 4xx）自动回退非流式 `/api/ai/chat` 一次；Element Plus 按需引入大幅减小体积。
-- **测试**：Java 测试从 3 个扩展到 34 个（4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库）；Python 47 个。
+- **测试**：Java 测试从 3 个扩展到 34 个（4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库）；Python 55 个（含 P0 基线对比与 Embedding 缓存单测）。
 
 **本次实测摘要（2026-12-20，Docker 全栈 + 真实 OpenCode Go）**：
 
@@ -271,6 +272,19 @@ milktea-planet/
 - **检索评估（60 条，真实 Embedding + Qdrant + 真实 LLM 改写）**：`Hit@3=1.000`、`Recall@3=1.000`、`MRR@3=0.9906`、`NDCG@3=0.993`、`abstain_recall=1.000`（7/7）、`false_abstain_rate=0.000`，`[GATE PASS]`；过程中 1 次向量检索异常自动降级 BM25。报告：`evaluation/reports/retrieval_eval.json`。
 - **生成评估（60 条，真实 `deepseek-v4.1-flash`，经 Python `/api/rag/chat`）**：`errors=0`、`refusal_accuracy=1.000`、`citation_rate=0.883`（53/53 有回答题均带 `[n]` 引用，7 条拒答无引用）、`avg_keyword_coverage=0.825`、`degraded_rate=0.000`、`avg_latency_s=2.68`，`[GATE PASS]`；4 条多轮追问（q053–q056）全部 `hit=true` 且带引用。报告：`evaluation/reports/generation_eval.json`。
 - 说明：真实 Embedding / LLM 顺序调用耗时较长（60 条检索评估约十余分钟、生成评估约数分钟）；评估后已清空 Redis 会话/缓存。
+
+### Loop 工程基础设施（P0，2026-12-20）
+
+- **统一入口脚本**：
+  - `scripts/verify.sh`：Python 编译/`ingest.py --dry-run`/55 个单测 → Java 34 个单测 → 前端构建 → Compose 配置校验；本机约 88s，不调用任何外部 API。
+  - `scripts/eval.sh`：默认 `--mock`（本地伪 Embedding + mock 模板答案，不消耗 API，需 Qdrant 可用）；`--real`（在 `python-ai` 容器内跑真实 OpenCode Go 并自动回写报告/对比基线）；支持 `--retrieval-only`、`--generation-only`、`--no-baseline`、`--concurrency N`。
+- **评估加速**：
+  - `evaluate_retrieval.py` 支持 `--concurrency`（默认 4，`EVAL_CONCURRENCY` 可覆盖）；
+  - 评估用 Embedding 磁盘缓存 `evaluation/.cache/embeddings.json`（`evaluation/embedding_cache.py`，已 `.gitignore`；`--no-cache` 可关）；
+  - 60 条真实检索评估：首次（含 60 次真实 Embedding，并发 4）约 24s，缓存命中后约 13s（仍含 4 条多轮的 LLM 改写），相比原先十余分钟大幅缩短。
+- **基线门禁**：`evaluation/baselines/{retrieval_eval,generation_eval}.json` 保存基线，`evaluation/baseline.py` 做相对回退对比（检索：Hit/Recall/MRR/NDCG 下降容忍、拒答召回下降容忍、误拒答上升容忍；生成：拒答/引用/关键词覆盖下降容忍、降级率上升容忍）；样本数变化会要求更新基线（`--no-baseline` 仅用于 mock/调试）。
+- **离线 mock 评估实测**（`scripts/eval.sh --mock`，24s，跳过基线）：检索 Hit=0.9434、误拒答 0.0566、拒答召回 1.0；生成拒答准确率 0.95、引用率 0.833（均为无外部 Key 的降级链路）。
+- **CI**：`.github/workflows/ci.yml` 的 ai-service job 增加 `qdrant/qdrant:v1.12.4` service 与 `../scripts/eval.sh --mock` 步骤；YAML 已校验，并在本机用同等 Qdrant/脚本命令模拟通过（仍未在 GitHub 实际运行）。
 
 ### 当前运行与数据状态
 

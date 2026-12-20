@@ -1,0 +1,10 @@
+{
+  "total": 60,
+  "multi_turn_cases": 4,
+  "errors": 0,
+  "refusal_accuracy": 1.0,
+  "citation_rate": 0.883,
+  "avg_keyword_coverage": 0.825,
+  "degraded_rate": 0.0,
+  "avg_latency_s": 2.68
+}

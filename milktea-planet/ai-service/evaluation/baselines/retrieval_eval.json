@@ -1,0 +1,58 @@
+{
+  "k": 3,
+  "total": 60,
+  "hit_rate": 1.0,
+  "recall": 1.0,
+  "mrr": 0.9906,
+  "ndcg": 0.993,
+  "abstain": {
+    "abstain_total": 7,
+    "missed_abstain": 0,
+    "abstain_recall": 1.0,
+    "false_abstain": 0,
+    "false_abstain_rate": 0.0
+  },
+  "by_category": {
+    "优惠券": {
+      "total": 11,
+      "hit_rate": 1.0,
+      "ndcg": 1.0
+    },
+    "会员": {
+      "total": 7,
+      "hit_rate": 1.0,
+      "ndcg": 1.0
+    },
+    "拒答": {
+      "total": 7,
+      "hit_rate": 0.0,
+      "ndcg": 0.0
+    },
+    "甜度": {
+      "total": 8,
+      "hit_rate": 1.0,
+      "ndcg": 1.0
+    },
+    "积分": {
+      "total": 10,
+      "hit_rate": 1.0,
+      "ndcg": 1.0
+    },
+    "订单": {
+      "total": 5,
+      "hit_rate": 1.0,
+      "ndcg": 1.0
+    },
+    "退款": {
+      "total": 3,
+      "hit_rate": 1.0,
+      "ndcg": 1.0
+    },
+    "配送": {
+      "total": 9,
+      "hit_rate": 1.0,
+      "ndcg": 0.959
+    }
+  },
+  "misses": []
+}

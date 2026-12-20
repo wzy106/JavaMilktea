@@ -20247,7 +20247,7 @@ INSERT INTO members (phone, name, password_hash, role) VALUES
 
 **实测结果（2026-12-20，Docker 全栈 + 真实 OpenCode Go）**：
 
-- 构建：后端 `mvn package` ✅、前端 `npm run build` ✅（Vite 6，无体积告警）、`docker compose config -q` ✅；Python 47/47、Java 34/34。
+- 构建：后端 `mvn package` ✅、前端 `npm run build` ✅（Vite 6，无体积告警）、`docker compose config -q` ✅；Python 55/55、Java 34/34。
 - 登录锁定：连续 5 次 401，第 6 次 429；清理后恢复 401。登出黑名单：旧 Token 401，另一 Token 200。
 - 非流式：首次 4.53s `hit=true degraded=false historyId=1`；重复问题 0.03s 命中缓存、答案一致。
 - 流式：`sessionId` 生效（Redis 会话 LLEN=4）；退款→「那优惠券呢？」追问正确回答 24 小时返还；done 含 `historyId` 且落库；旧参数 `session_id` 兼容。
@@ -20256,6 +20256,7 @@ INSERT INTO members (phone, name, password_hash, role) VALUES
 - 检索评估（60 条）：`Hit/Recall@3=1.000`、`MRR@3=0.9906`、`NDCG@3=0.993`，`abstain_recall=1.000`（7/7）、`false_abstain_rate=0.000`，`[GATE PASS]`。
 - 生成评估（60 条，含 4 条多轮回放，真实 `deepseek-v4.1-flash`）：`errors=0`、`refusal_accuracy=1.000`（7/7）、`citation_rate=0.883`（53/53 有回答题带引用）、`avg_keyword_coverage=0.825`、`degraded_rate=0.000`、`avg_latency_s=2.68`，`[GATE PASS]`。
 - 评估集扩充：15 → 36 → **60 条**（53 知识问答 + 7 拒答；easy 30 / medium 22 / hard 8；4 条多轮 q053–q056；覆盖 KB001–KB006 每篇 8~11 题）；`evaluate_generation.py` 支持 `history` 多轮回放与随机 `run_tag` 会话隔离；报告 `reports/retrieval_eval.json`、`reports/generation_eval.json` 已更新。
+- P0 Loop 工程：`scripts/verify.sh`（全量验证约 88s）、`scripts/eval.sh`（`--mock` 约 24s / `--real` 真实评估并回写报告对比基线）；`evaluate_retrieval.py --concurrency` + `evaluation/embedding_cache.py` 磁盘缓存（60 条真实检索缓存后约 13s，原先十余分钟）；`evaluation/baseline.py` + `evaluation/baselines/*.json` 相对回退门禁（新增 8 个单测）；`_mock_answer` 带 `[n]` 引用；CI 增加 Qdrant service 与 `../scripts/eval.sh --mock`（YAML 校验 + 本机同命令模拟通过，未在 GitHub 实跑）。
 - 流式 usage：日志 `[LLM] stream ... usage=744（来自网关 usage）`，`/metrics` 的 tokens/cost 正常累加。
 - 容错：停 `python-ai` 后非流式 200 + `degraded=true`（5.06s）落库，流式返回 `type=error`，重启恢复。
 - 观测栈：Prometheus 三个 target 全部 up，`ai_requests_total` / `ai_tokens_total` / `milktea_ai_chat_requests_total` 有数据；Grafana 自动加载看板；验证后停止 profile。
@@ -20415,7 +20416,7 @@ avg_keyword_coverage=0.817  degraded_rate=0.000  avg_latency=5.14s
 
 #### P8 交付（部分）
 
-- 新增根目录 `.github/workflows/ci.yml`：后端 `./mvnw verify`、前端 `npm ci && npm run build`、Python 编译+单测（2026-12-20 更新为 47 个 + `ingest.py --dry-run`，禁用 Redis、不依赖外部 Key）、Compose 配置校验（**未在 GitHub 实际运行**）。
+- 新增根目录 `.github/workflows/ci.yml`：后端 `./mvnw verify`、前端 `npm ci && npm run build`、Python 编译+单测（2026-12-20 更新为 55 个 + `ingest.py --dry-run` + Qdrant service 与 `../scripts/eval.sh --mock`，禁用 Redis、不依赖外部 Key）、Compose 配置校验（**未在 GitHub 实际运行**，本机同命令模拟通过）。
 - 2026-12-20 增补：`micrometer-registry-prometheus` 与 `/actuator/prometheus`；`observability/`（Prometheus/Grafana 可选 profile）；`sql/migrations/V2__ai_feedback.sql`；`docker-compose.yml` 增加 `KB_VERSION_CACHE_TTL_SECONDS`、`BM25_MIN_SCORE` 与 `observability` profile；**未做**：Kubernetes/灰度发布自动化、知识库管理后台、HTTPS。
 - `docker-compose.yml` 扩展：新增 Qdrant、`python-ai` 依赖 qdrant/redis、注入 Redis/Qdrant/评估/限流/Rerank 环境变量；`KB_VERSION`。
 - 未做：Kubernetes/灰度发布自动化、反馈 👍/👎 接口与表（第 30 课 SQL 仅为笔记设计）、知识库管理后台、自动蓝绿 Alias 切换、HTTPS。
@@ -20463,7 +20464,7 @@ AI_RATE_GLOBAL_PER_SECOND=20
 ```bash
 cd C:\Users\wzyls\Desktop\JavaLearn\milktea-planet
 
-# 1) Python 单元测试（47 个）
+# 1) Python 单元测试（55 个）
 cd ai-service && ./.venv/Scripts/python.exe -m unittest discover -s tests -v
 
 # 2) 单元测试（容器内版本）
@@ -20503,7 +20504,7 @@ docker compose up -d --build
 6. **流式 Token 计量**：✅ 解析流式 usage chunk + 无 usage 时字符近似估算并打标；**未做**：平台账单对账。
 7. **安全加固**：✅ 登录锁定（5 次/15 分钟）、JWT 登出黑名单（jti）、Java 限流 Lua 原子化、Actuator 暴露收口；**未做**：Vault/KMS、HTTPS、上传/原生 HTML 输出边界测试、`/actuator/prometheus` 内网收口。
 8. **交付**：未做 Kubernetes/Helm、CI 在 GitHub 实跑、镜像扫描、备份恢复演练、压测（k6）与 SLO 门禁。
-9. **工程一致性**：✅ Java 测试 3 → **34 个**、Python 47 个；**未做**：Controller/Testcontainers 集成测试。
+9. **工程一致性**：✅ Java 测试 3 → **34 个**、Python 55 个；**未做**：Controller/Testcontainers 集成测试。
 10. **功能遗留**：AI 推荐仍为规则推荐；前端无 404 页/管理后台/推荐页；发 MQ 失败无 Outbox 补偿；流式记录不落 `session_id` 列。
 
 ---
