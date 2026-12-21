@@ -1,9 +1,9 @@
 # CLAUDE.md — JavaLearn / 「奶茶星球 MilkTea Planet」
 
 > 给新会话里的 Claude：先读本文件，再看 `notes/00-新手上路指南.md` 与 `milktea-planet/README.md`。
-> 最后更新：2026-12-20。用户是中文学习者，项目入门阶段，回答用中文，先结论后细节，代码与原理并重。
+> 最后更新：2026-12-21。用户是中文学习者，项目入门阶段，回答用中文，先结论后细节，代码与原理并重。
 >
-> Git：`JavaLearn/` 已初始化为独立仓库（分支 `main`，未配置 remote，不提交到 GitHub；也**不要提交到上层家目录仓库 `wzyhome`**）。已有提交：`06bf255` 基线（v0.6）、`e07f5f4` 模块七/附录 G 文档、`d77646e` P1/P2、`192ed0c` v0.7 核心（P1–P7 + OpenCode Go + 附录 H），以及 2026-12-20 的 v0.7.0 增补（安全加固/反馈闭环/蓝绿 Alias/观测栈）。`.env` 含用户填入的真实 OpenCode Go Key（已被 `.gitignore` 忽略）：**绝不要读取/打印/提交它**；访问 OpenCode API 需 `x-opencode-session` 头与明确 User-Agent，见 `llm_client.py`。
+> Git：`JavaLearn/` 已初始化为独立仓库（分支 `main`），已配置 `origin = https://github.com/wzy106/JavaMilktea.git` 并推送 `main`（跟踪 `origin/main`）；GitHub Actions `milktea-planet-ci #1` 已在提交 `8a71270` 上跑通（4 个 job 全绿，约 44s）。也**不要提交到上层家目录仓库 `wzyhome`**。主要提交：`06bf255` 基线（v0.6）、`e07f5f4` 模块七/附录 G 文档、`d77646e` P1/P2、`192ed0c` v0.7 核心、`182759c` v0.7.0 增补（安全/反馈/蓝绿/观测栈）、`60b6624` 评测集 60 条、`d5ef3d9` P0、`26783e8` P1、`86f8b9e` P2、`8a71270` CI 加固。`.env` 含用户填入的真实 OpenCode Go Key（已被 `.gitignore` 忽略）：**绝不要读取/打印/提交它**；访问 OpenCode API 需 `x-opencode-session` 头与明确 User-Agent，见 `llm_client.py`。
 
 ---
 
@@ -135,7 +135,7 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 - **生成评估**（15 条）：errors=0、refusal_accuracy=1.000、有回答题引用率 13/13（总体 citation_rate 0.867）、平均关键词覆盖 0.817、degraded 0、平均 5.14s。
 - **缓存**：同问题第二次（新会话）5.01s → 0.05s；**多轮**：同 sessionId 追问"那优惠券呢？"结合上下文正确回答；**护栏**：注入问题经 Java 返回 HTTP 400 统一 Result。
 - **容错**：停 `python-ai` 后 Java `/api/ai/chat` 2.39s 返回 HTTP 200 `degraded=true` 友好提示；重启后恢复。
-- 全栈 7 容器（mysql/redis/rabbitmq/qdrant/ai/java/frontend）healthy/up；`/metrics` 暴露全部核心指标；`.github/workflows/ci.yml` 已添加（未在 GitHub 跑）。
+- 全栈 7 容器（mysql/redis/rabbitmq/qdrant/ai/java/frontend）healthy/up；`/metrics` 暴露全部核心指标；`.github/workflows/ci.yml` 已在 GitHub Actions 跑通（提交 `8a71270`，run #1，约 44s，4 个 job 全绿）。
 - 详细记录与剩余项见 `notes/08-附录/H-v0.7落地记录与OpenCodeGo配置.md`。
 
 ### v0.7.0 增补实测（2026-12-20，真实 OpenCode Go + Qdrant + 7 容器，另验证可选观测栈）
@@ -143,7 +143,7 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 - 单元测试：Python **66/66**、Java **48/48**（12 个测试类）；后端 `mvn package`、前端 `npm run build`、`docker compose config -q` 通过。
 - P2 可靠性/运维：事务性 Outbox（支付事务写 outbox + 异步立即投递 + 5s 中继 + 指数退避/最大 5 次）；停 RabbitMQ 演练：支付 0.03s 返回，outbox PENDING → RabbitMQ 恢复后自动补发 SENT（retry=2），券/积分正常；Redis 分布式锁接入定时任务；阶段指标 `ai_ttft_seconds`/`ai_retrieval_duration_seconds`/`ai_llm_duration_seconds` 实测有值；Grafana 14 面板、Prometheus 8 规则加载成功；`fault_drill.py` 通过（非流式降级 2.05s、SSE error、重启恢复约 11.5s）；k6 短压测 106 请求 0 失败；`--prune-old` 实测清理 `milktea_kb_oldtest`；测试后 DB 重新导入 init.sql、Redis FLUSHDB。
 - P1 Loop 工程：门禁阈值配置化 `gate_thresholds.json` + 报告 `.summary.json/.md` 输出；护栏评估 35/35（注入拦截 1.0、正常误杀 0、PII/输出/引用 1.0）；真实流式 4 条 `done_rate=1.0、avg_ttft=3.284s、p95=7.71s、avg_total=3.485s、errors=0`；真实 LLM-as-Judge 3 条 `avg_faithfulness=4.667、relevance=5.0、clarity=5.0`；`export_bad_cases.py` 测试导出（点踩+降级）与去重通过；TraceId 在 Python 直连/Java 非流式/SSE 流式日志与响应头贯通；`alerts.yml` 8 条规则 `promtool check rules` 成功；`observability/SLO.md` 已添加；`eval.sh --mock` 扩展护栏+流式后约 28s 全部通过。
-- P0 Loop 工程：`scripts/verify.sh` 通过（约 88s）；`scripts/eval.sh --mock` 通过（约 24s，mock 检索 Hit=0.9434/拒答召回 1.0，mock 生成拒答准确率 0.95/引用率 0.833）；`scripts/eval.sh --real --retrieval-only` 通过（并发 4 + Embedding 缓存：首次约 24s、缓存命中约 13s；基线对比 `baseline=OK`）；基线回退/样本数不一致门禁与缓存单测通过；CI workflow 已加 Qdrant service + mock eval 步骤并在本机用同等命令模拟验证（仍未在 GitHub 实跑）。
+- P0 Loop 工程：`scripts/verify.sh` 通过（约 88s）；`scripts/eval.sh --mock` 通过（约 24s，mock 检索 Hit=0.9434/拒答召回 1.0，mock 生成拒答准确率 0.95/引用率 0.833）；`scripts/eval.sh --real --retrieval-only` 通过（并发 4 + Embedding 缓存：首次约 24s、缓存命中约 13s；基线对比 `baseline=OK`）；基线回退/样本数不一致门禁与缓存单测通过；CI workflow 已加 Qdrant service + mock eval 步骤，并已在 GitHub Actions 实跑通过（提交 `8a71270`，run #1，约 44s）。
 - 登录锁定：连续 5 次错误密码 401，第 6 次 429，清理 Redis 计数后恢复 401；登出黑名单：登出后旧 Token 调 `/api/orders/my` 401，另一有效 Token 200。
 - 非流式：首次 4.53s `hit=true degraded=false historyId=1`；重复问题 0.03s 缓存命中；流式：`sessionId` 写入 Python 会话（LLEN=4），追问「那优惠券呢？」正确回答 24 小时返还；done 带 `historyId` 并落 `chat_history`；旧参数 `session_id` 兼容。
 - 反馈：`POST /api/ai/feedback` 创建 200 → 改评 -1（comment 持久化）→ rating=2 400 → 他人记录 403 → 不存在 404；`ai_feedback` 表迁移已执行。
@@ -172,7 +172,7 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 | :--- | :--- |
 | 启动类/扫描 | `backend/src/main/java/com/milktea/planet/MilkTeaPlanetApplication.java`（`@MapperScan` + `@ConfigurationPropertiesScan` + `@EnableScheduling/@EnableAsync`） |
 | 统一响应/错误码/全局异常 | `backend/.../common/Result.java`, `ErrorCode.java`, `GlobalExceptionHandler.java` |
-| 实体 | `backend/.../entity/{Member,Drink,Order,OrderItem,ChatHistory}.java` |
+| 实体 | `backend/.../entity/{Member,Drink,Order,OrderItem,ChatHistory,OutboxMessage}.java` |
 | DTO（含校验注解） | `backend/.../dto/*.java`（记录类；`AiRecommendResponse` 的 `priceCents` 序列化为 `price_cents`） |
 | Mapper 接口 + XML | `backend/.../mapper/*.java` + `backend/src/main/resources/mapper/*.xml` |
 | 登录/注册/登出 | `AuthController` → `AuthServiceImpl` → `MemberMapper`；`security/JwtUtils`, `JwtAuthenticationFilter`, `TokenBlacklistService`, `service/LoginAttemptService`, `config/SecurityConfig` |
@@ -204,14 +204,14 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 
 ## 6. 已知简化 / 可继续完善（除非用户要求，不要擅自大改）
 
-- 测试：Java 12 个测试类 48 用例（含 4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库、TraceIdFilter、Outbox、SchedulerLock）；无 Controller/Service 集成测试/Testcontainers；Python 66 个单测。CI workflow 已加 Qdrant service + mock eval（含护栏/流式）步骤，并加固跨平台兼容（Node 22、mvnw/scripts CRLF 归一化、`bash` 调用脚本、Qdrant 就绪重试 30s、`workflow_dispatch`/并发取消/超时）；在 Linux 容器中模拟各 job 步骤通过（后端 48、前端 Node 20/22 构建、Python 3.11 66 测试 + mock 评估），但仍未在 GitHub 实际跑最新提交。
+- 测试：Java 12 个测试类 48 用例（含 4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库、TraceIdFilter、Outbox、SchedulerLock）；无 Controller/Service 集成测试/Testcontainers；Python 66 个单测。CI workflow 已加 Qdrant service + mock eval（含护栏/流式）步骤，并加固跨平台兼容（Node 22、mvnw/scripts CRLF 归一化、`bash` 调用脚本、Qdrant 就绪重试 30s、`workflow_dispatch`/并发取消/超时）；GitHub Actions `milktea-planet-ci #1` 已在提交 `8a71270` 上实跑通过（4 个 job 全绿，约 44s）。
 - P0/P1/P2 已落地（部分）：`scripts/verify.sh`、`scripts/eval.sh`（mock/real 护栏+检索+生成+流式+Judge）、评估并发与 Embedding 缓存、基线回退门禁、`gate_thresholds.json` + 摘要、`export_bad_cases.py`、`evaluate_guardrails/streaming/judge.py`、`TraceIdFilter`/`trace.py`、`observability/SLO.md` + 8 条告警 + 14 面板、事务性 Outbox + 中继补偿、Redis 定时任务分布式锁（ShedLock 风格）、阶段指标 TTFT/检索/LLM、`fault_drill.py`、k6 `loadtest.js`、`ingest.py --prune-old`。
-- 后续 P2/P3 剩余：OpenTelemetry/Jaeger 与 Langfuse、Testcontainers 后端集成测试、Playwright 前端 E2E、外部 Rerank 接入与评估对比、语义缓存/Token 预算/模型路由、知识库管理后台、点踩标注后台/自动回流、K8s/HTTPS/灰度、CI 在 GitHub 实跑、依赖/镜像扫描与备份演练。
+- 后续 P2/P3 剩余：OpenTelemetry/Jaeger 与 Langfuse、Testcontainers 后端集成测试、Playwright 前端 E2E、外部 Rerank 接入与评估对比、语义缓存/Token 预算/模型路由、知识库管理后台、点踩标注后台/自动回流、K8s/HTTPS/灰度、依赖/镜像扫描与备份演练。
 - 安全：登出黑名单与登录失败锁定已实现（Redis 不可用时 fail-open）；生产 HTTPS/密钥管理（Vault/KMS）、`/actuator/prometheus` 内网收口、上传边界测试未做；compose 有默认密钥/密码（教学用，Key 在未跟踪的 `.env`）。
-- 发 MQ 失败目前仅 catch 记日志（无 Outbox / 本地消息表补偿）；AI 推荐接口仍是规则推荐（未接 LLM）；`chat_history` 不记录 `session_id`/缓存命中；`/api/ai/chat/stream` 已加前端非流式回退。
-- AI 工程剩余：外部 Rerank 服务未接入（代码就绪，配置 `RERANK_URL` 即启用）；Ragas/LLM-Judge 未接入（评估集已扩到 60 条，含 4 条多轮；生成评估已同步重跑）；OpenTelemetry/Jaeger 链路追踪与 Langfuse 未接入；观测栈仅 Prometheus/Grafana（`observability` profile 验证后已停止）；点踩样本自动回流评估集脚本未做；蓝绿旧集合需手动清理。后端/前端/Python 版本号仍为 0.7.0。
+- AI 推荐接口仍是规则推荐（未接 LLM）；`chat_history` 不记录 `session_id`/缓存命中；`/api/ai/chat/stream` 已加前端非流式回退；支付事件已改用事务性 Outbox（失败由 `OutboxRelayTask` 补偿，不再仅依赖 catch 日志）。
+- AI 工程剩余：外部 Rerank 服务未接入（代码就绪，配置 `RERANK_URL` 即启用）；Ragas 未接入（已有轻量 LLM-as-Judge 小样本 `evaluation/evaluate_judge.py`，评估集 60 条含 4 条多轮）；OpenTelemetry/Jaeger 链路追踪与 Langfuse 未接入；观测栈仅 Prometheus/Grafana（`observability` profile 验证后已停止）；坏例候选可用 `export_bad_cases.py` 导出，但人工标注/合并进 dataset 仍手工；蓝绿旧集合可用 `ingest.py --prune-old` 手动清理。后端/前端/Python 版本号仍为 0.7.0。
 - 前端：无管理员后台页、无 AI 推荐展示页、无 404 页；Element Plus 已按需引入。
-- 业务：一次订单只能下一种饮品×数量，无购物车多商品；优惠券/积分表与消费者已通但下单未使用券/积分；订单状态无 `MAKING/DONE` 流转接口、无退款；定时任务多实例未加 ShedLock/XXL-JOB。
+- 业务：一次订单只能下一种饮品×数量，无购物车多商品；优惠券/积分表与消费者已通但下单未使用券/积分；订单状态无 `MAKING/DONE` 流转接口、无退款（定时任务已用 `SchedulerLockService` 防重）。
 
 ---
 
