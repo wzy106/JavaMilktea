@@ -234,7 +234,7 @@ milktea-planet/
 | **P5 护栏/多轮** | `guardrails.py`（注入检测/脱敏/输出清理/引用校验）、`session_store.py`（Redis 6 条/TTL30min，内存兜底）、Java/前端透传 `sessionId`（兼容 `session_id`） | 多轮追问正确指代；注入请求返回 HTTP 400；流式多轮经 `sessionId` 参数生效（已修复前端参数名不一致） |
 | **P6 缓存/限流/容错** | `cache.py`（版本化精确缓存）、`rate_limit.py`（Redis Lua 令牌桶）、`KB_VERSION` + Qdrant Alias 蓝绿；Java `AiResilienceService`（Resilience4j 熔断/重试/fallback，4xx 不重试）；Java 限流改 Lua 原子计数 | 同问题缓存 **4.53s→0.03s**；蓝绿 v2 构建→切换→回滚 v1 成功；停 Python 后 Java 返回 `degraded=true` 友好兜底 |
 | **P7 可观测** | `telemetry.py` + `/metrics`（请求/延迟/降级/缓存/护栏/Token/成本/`ai_llm_usage_estimated_total`）；Java Micrometer `/actuator/prometheus`；Compose `observability` profile（Prometheus + Grafana + 告警规则 + 自动看板） | Prometheus 三个 target 全部 up，`ai_requests_total` / `ai_tokens_total` / `milktea_ai_chat_requests_total` 可查；Grafana 自动加载「MilkTea Planet · AI 全栈概览」看板 |
-| **P8 交付** | Compose 7 服务全栈 + 可选观测栈；`.github/workflows/ci.yml`（含 Qdrant 服务 + `scripts/eval.sh --mock`，本地已验证同等步骤，未在 GitHub 实跑）；Dockerfile Maven/PyPI 镜像与 BuildKit 缓存；**66 个 Python 单测 + 48 个 Java 单测**；`scripts/verify.sh`、`scripts/eval.sh`、`scripts/fault_drill.py`、`scripts/loadtest.js` | `docker compose up -d --build` 全栈健康；后端/前端/Python 测试全部通过；统一脚本验证通过 |
+| **P8 交付** | Compose 7 服务全栈 + 可选观测栈；`.github/workflows/ci.yml`（含 Qdrant 服务 + `scripts/eval.sh --mock`；**GitHub Actions 实跑通过**：`milktea-planet-ci #1` @ `8a71270`，4 job 全绿约 44s）；Dockerfile Maven/PyPI 镜像与 BuildKit 缓存；**66 个 Python 单测 + 48 个 Java 单测**；`scripts/verify.sh`、`scripts/eval.sh`、`scripts/fault_drill.py`、`scripts/loadtest.js` | `docker compose up -d --build` 全栈健康；后端/前端/Python 测试全部通过；统一脚本验证通过 |
 
 ### 2026-12-20 增补（v0.7.0 迭代）
 
@@ -296,7 +296,7 @@ milktea-planet/
 - **坏例导出（反馈闭环）**：`export_bad_cases.py` 从 `ai_feedback`（点踩）与可选 `chat_history`（降级/未命中）导出带 `needs_review=true` 的候选 JSONL；自动按规范化问题去重并跳过已在 `dataset.jsonl` 的问题；输出到 `evaluation/candidates/`（已 `.gitignore`）；已用测试数据验证反馈/降级坏例导出与去重。
 - **全链路 TraceId**：Java `TraceIdFilter`（沿用合法 `X-Trace-Id` 或生成 32 位 ID、写 MDC、回写响应头、`logging.pattern.console` 带 `[%X{traceId}]`）+ `AsyncConfig` MDC `TaskDecorator`（流式/异步线程继承）+ `AiServiceClient`/`RagStreamClient` 透传；Python `trace.py` 中间件/contextvar，日志统一 `[trace=...]` 前缀，LLM 请求带 `X-Trace-Id`；实测直连 Python、Java 非流式、SSE 流式三路径 trace 在 Java/Python 日志贯通，响应头一致。
 - **SLO 与告警**：新增 `observability/SLO.md`（可用性、错误率、P95、TTFT、降级率、成本、护栏等 SLI/SLO + Runbook）；`alerts.yml` 扩展到 **8 条规则**（目标 down、错误率、P95 延迟、降级占比/速率、网关失败、成本、护栏），`promtool check rules` 校验成功、PyYAML 解析通过。
-- **CI**：`scripts/eval.sh --mock` 扩展为护栏 + 检索 + 生成 + 流式，本机约 28s 全部通过；CI ai-service job 同步覆盖（仍仅在本地验证，未在 GitHub 实跑）。
+- **CI**：`scripts/eval.sh --mock` 扩展为护栏 + 检索 + 生成 + 流式，本机约 28s 全部通过；CI ai-service job 同步覆盖，GitHub Actions 实跑通过（`milktea-planet-ci #1` @ `8a71270`，4 job 全绿，约 44s）。
 - **测试**：Python **65** 个（+10 P1 单测），Java **37** 个（+3 TraceIdFilter 测试）。
 
 ### P2 可靠性、可观测细化与运维演练（2026-12-20）
@@ -355,5 +355,5 @@ docker compose exec -T python-ai python ingest.py --switch v1 --prune-old
 
 - **P2 剩余**：OpenTelemetry/Jaeger 链路追踪与 Langfuse；Testcontainers 后端集成测试；Playwright 前端 E2E；外部 Rerank 服务接入与评估对比；语义缓存、Token 预算/模型路由；知识库管理后台（文档 CRUD/审核）；点踩样本标注后台/自动回流。
 - Ragas 接入与更大规模 LLM-as-Judge（当前为轻量小样本脚本）；评估集继续扩充到 100+。
-- K8s / HTTPS / 灰度发布；CI 在 GitHub 实跑；依赖/镜像扫描与备份恢复演练。
+- K8s / HTTPS / 灰度发布；依赖/镜像扫描与备份恢复演练。
 - AI 推荐接口仍是规则推荐（未接 LLM）；404 页/管理员后台/推荐页等前端页面未做。

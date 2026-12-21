@@ -13955,7 +13955,7 @@ Anthropic 提出的开放协议，统一"AI 应用 ↔ 外部工具/数据源"�
 > - 可观测性（Prometheus + Grafana + OpenTelemetry + LLM 专项观测）与性能、成本优化
 > - 生产级综合架构、CI/CD、SLO、上线检查清单
 >
-> **说明**：本模块是 v0.7 的完整实现指南。**截至 2026-12-19，`milktea-planet` 已落地 v0.7.0 核心（P1–P7）**：OpenCode Go 真实 LLM 流式、Qdrant + qwen3-embedding-8b 真实入库、混合检索（BM25 + 向量 + RRF）与多轮改写、可选 Rerank、评估脚本与门禁、护栏与 Redis 会话、版本化缓存/令牌桶限流/Resilience4j 降级、Python `/metrics`，全栈经 Nginx+Java 实测通过。实测数据、差异与待办见 [附录 H](notes/08-附录/H-v0.7落地记录与OpenCodeGo配置.md)。对应分册目录：`notes/07-模块七-AI工程化实战/`（附：[附录 G：AI 工程化术语速查与上线清单](notes/08-附录/G-AI工程化术语与上线清单.md)）。
+> **说明**：本模块是 v0.7 的完整实现指南。**截至 2026-12-20，`milktea-planet` 已落地 v0.7.0 核心（P1–P7）+ 2026-12-20 增补 + P0/P1/P2 工程化**：OpenCode Go 真实 LLM 流式、Qdrant + qwen3-embedding-8b 真实入库、混合检索（BM25 + 向量 + RRF）与多轮改写、可选 Rerank、评估脚本与门禁（60 条数据集 + 护栏/流式/Judge + 基线对比 + 摘要）、护栏与 Redis 会话、版本化缓存/令牌桶限流/Resilience4j 降级、Qdrant Alias 蓝绿更新、反馈闭环、登录锁定/登出黑名单、TraceId 全链路、Prometheus/Grafana、事务性 Outbox、定时任务分布式锁、故障演练/k6 等；全栈经 Nginx+Java 实测通过，并已于 GitHub Actions 跑通（`8a71270`）。实测数据、差异与待办见 [附录 H](notes/08-附录/H-v0.7落地记录与OpenCodeGo配置.md)。对应分册目录：`notes/07-模块七-AI工程化实战/`（附：[附录 G：AI 工程化术语速查与上线清单](notes/08-附录/G-AI工程化术语与上线清单.md)）。
 
 ---
 
@@ -20256,7 +20256,7 @@ INSERT INTO members (phone, name, password_hash, role) VALUES
 - 检索评估（60 条）：`Hit/Recall@3=1.000`、`MRR@3=0.9906`、`NDCG@3=0.993`，`abstain_recall=1.000`（7/7）、`false_abstain_rate=0.000`，`[GATE PASS]`。
 - 生成评估（60 条，含 4 条多轮回放，真实 `deepseek-v4.1-flash`）：`errors=0`、`refusal_accuracy=1.000`（7/7）、`citation_rate=0.883`（53/53 有回答题带引用）、`avg_keyword_coverage=0.825`、`degraded_rate=0.000`、`avg_latency_s=2.68`，`[GATE PASS]`。
 - 评估集扩充：15 → 36 → **60 条**（53 知识问答 + 7 拒答；easy 30 / medium 22 / hard 8；4 条多轮 q053–q056；覆盖 KB001–KB006 每篇 8~11 题）；`evaluate_generation.py` 支持 `history` 多轮回放与随机 `run_tag` 会话隔离；报告 `reports/retrieval_eval.json`、`reports/generation_eval.json` 已更新。
-- P0 Loop 工程：`scripts/verify.sh`（全量验证约 88s）、`scripts/eval.sh`（`--mock` 约 24s / `--real` 真实评估并回写报告对比基线）；`evaluate_retrieval.py --concurrency` + `evaluation/embedding_cache.py` 磁盘缓存（60 条真实检索缓存后约 13s，原先十余分钟）；`evaluation/baseline.py` + `evaluation/baselines/*.json` 相对回退门禁（新增 8 个单测）；`_mock_answer` 带 `[n]` 引用；CI 增加 Qdrant service 与 `../scripts/eval.sh --mock`（YAML 校验 + 本机同命令模拟通过，未在 GitHub 实跑）。
+- P0 Loop 工程：`scripts/verify.sh`（全量验证约 88s）、`scripts/eval.sh`（`--mock` 约 24s / `--real` 真实评估并回写报告对比基线）；`evaluate_retrieval.py --concurrency` + `evaluation/embedding_cache.py` 磁盘缓存（60 条真实检索缓存后约 13s，原先十余分钟）；`evaluation/baseline.py` + `evaluation/baselines/*.json` 相对回退门禁（新增 8 个单测）；`_mock_answer` 带 `[n]` 引用；CI 增加 Qdrant service 与 `../scripts/eval.sh --mock`；**GitHub Actions 已实跑通过**（`milktea-planet-ci #1` @ `8a71270`，4 个 job 全绿，约 44s）。
 - P1 Loop 增强：`gate_thresholds.json` 门禁配置化；`report_summary.py` 生成 `.summary.json/.md`（retrieval/generation/guardrail/streaming/judge 报告+摘要已提交）；护栏评估 35 条（11 注入/12 正常/4 PII/5 输出/3 引用）全部通过并建基线；流式 TTFT 评估真实 4 条（errors=0、done=1.0、avg_ttft=3.284s、P95=7.71s、avg_total=3.485s）；LLM-as-Judge 真实 3 条（faithfulness 4.667、relevance 5.0、clarity 5.0）；`export_bad_cases.py` 导出点踩/降级/未命中坏例候选（去重、写入 `candidates/` 已忽略）；全链路 TraceId（Java `TraceIdFilter` + 日志 MDC 模式 + `AsyncConfig` TaskDecorator + 客户端透传；Python `trace.py` 中间件/日志/LLM 头；直连/Java 非流式/SSE 均验证贯通）；`observability/SLO.md` + `alerts.yml` 8 条规则（promtool `SUCCESS: 8 rules found`）；`eval.sh --mock` 扩展为护栏+检索+生成+流式（本机约 28s 全过）；测试 Python 65、Java 37。
 - P2 可靠性/运维：事务性 Outbox（支付事务写 `outbox_message`，提交后经 `notifyExecutor` 异步投递；`OutboxRelayTask` 每 5s 中继，指数退避 5s~300s、最多 5 次后 FAILED；Rabbit 超时 3s）；实测正常支付 SENT/retry0，停 RabbitMQ 后支付 0.03s 返回且 outbox PENDING，恢复后自动补发 SENT retry2、发券/积分正常；`SchedulerLockService`（Redis SET NX EX + Lua 释放，fail-open）接入超时订单与 Outbox 中继；Python 新增 `ai_ttft_seconds`/`ai_retrieval_duration_seconds`/`ai_llm_duration_seconds` 阶段直方图，Grafana 新增 4 面板共 14 个；`scripts/fault_drill.py` 故障演练 11.5s 通过；`scripts/loadtest.js` k6 短压测 106 请求 0 失败；`ingest.py --prune-old` 清理旧集合验证通过；测试 Python 66、Java 48（12 个测试类）。
 - 流式 usage：日志 `[LLM] stream ... usage=744（来自网关 usage）`，`/metrics` 的 tokens/cost 正常累加。
@@ -20418,7 +20418,7 @@ avg_keyword_coverage=0.817  degraded_rate=0.000  avg_latency=5.14s
 
 #### P8 交付（部分）
 
-- 新增根目录 `.github/workflows/ci.yml`：后端 `./mvnw verify`、前端 `npm ci && npm run build`、Python 编译+单测（2026-12-20 更新为 66 个 + `ingest.py --dry-run` + Qdrant service 与 `../scripts/eval.sh --mock`（含护栏/流式），禁用 Redis、不依赖外部 Key）、Compose 配置校验（**未在 GitHub 实际运行**，本机同命令模拟通过）。CI 跨平台加固：Node 22（unplugin 需 ≥20.19）、`mvnw`/`scripts/*.sh` 做 LF 归一化且用 `bash ../scripts/eval.sh` 调用、`mvnw` 缺 wrapper 回退系统 mvn、Qdrant 就绪最多等 30s、支持 `workflow_dispatch` / `permissions` / 并发取消 / job 超时；已用 Linux 容器模拟后端 48 测试、Node 20/22 前端构建、Python 3.11 的 66 测试 + mock 评估通过。
+- 新增根目录 `.github/workflows/ci.yml`：后端 `./mvnw verify`、前端 `npm ci && npm run build`、Python 编译+单测（2026-12-20 更新为 66 个 + `ingest.py --dry-run` + Qdrant service 与 `../scripts/eval.sh --mock`（含护栏/流式），禁用 Redis、不依赖外部 Key）、Compose 配置校验（**已在 GitHub Actions 实跑通过**：`milktea-planet-ci #1` @ `8a71270`，4 job 全绿，约 44s）。CI 跨平台加固：Node 22（unplugin 需 ≥20.19）、`mvnw`/`scripts/*.sh` 做 LF 归一化且用 `bash ../scripts/eval.sh` 调用、`mvnw` 缺 wrapper 回退系统 mvn、Qdrant 就绪最多等 30s、支持 `workflow_dispatch` / `permissions` / 并发取消 / job 超时；各 job 已在 Linux 容器/Node 20/22 模拟验证。
 - 2026-12-20 增补：`micrometer-registry-prometheus` 与 `/actuator/prometheus`；`observability/`（Prometheus/Grafana 可选 profile）；`sql/migrations/V2__ai_feedback.sql`；`docker-compose.yml` 增加 `KB_VERSION_CACHE_TTL_SECONDS`、`BM25_MIN_SCORE` 与 `observability` profile；**未做**：Kubernetes/灰度发布自动化、知识库管理后台、HTTPS。
 - `docker-compose.yml` 扩展：新增 Qdrant、`python-ai` 依赖 qdrant/redis、注入 Redis/Qdrant/评估/限流/Rerank 环境变量；`KB_VERSION`。
 - 未做：Kubernetes/灰度发布自动化、反馈 👍/👎 接口与表（第 30 课 SQL 仅为笔记设计）、知识库管理后台、自动蓝绿 Alias 切换、HTTPS。
@@ -20505,7 +20505,7 @@ docker compose up -d --build
 5. **反馈闭环**：✅ `ai_feedback` 表 + `POST /api/ai/feedback` + 前端 👍/👎 + 幂等 upsert + 指标；✅ `export_bad_cases.py` 导出点踩/降级/未命中候选到 `candidates/`（去重、需人工标注）；**未做**：标注后台/自动回流流水线。
 6. **流式 Token 计量**：✅ 解析流式 usage chunk + 无 usage 时字符近似估算并打标；**未做**：平台账单对账。
 7. **安全加固**：✅ 登录锁定（5 次/15 分钟）、JWT 登出黑名单（jti）、Java 限流 Lua 原子化、Actuator 暴露收口、护栏评估 35 条与 TraceId 贯通；**未做**：Vault/KMS、HTTPS、上传/原生 HTML 输出边界测试、`/actuator/prometheus` 内网收口、OpenTelemetry/Jaeger。
-8. **交付**：✅ 已有 `fault_drill.py`、k6 `loadtest.js`、`observability/SLO.md` 与 8 条告警规则；未做 Kubernetes/Helm、CI 在 GitHub 实跑、镜像扫描、备份恢复演练、CI 级 SLO 门禁。
+8. **交付**：✅ 已有 `fault_drill.py`、k6 `loadtest.js`、`observability/SLO.md` 与 8 条告警规则、GitHub Actions CI 实跑通过（`milktea-planet-ci #1` @ `8a71270`）；未做 Kubernetes/Helm、镜像扫描、备份恢复演练、CI 级 SLO 门禁。
 9. **工程一致性**：✅ Java 测试 3 → **48 个**（12 个测试类）、Python 66 个；**未做**：Controller/Testcontainers 集成测试、Playwright E2E。
 10. **功能遗留**：AI 推荐仍为规则推荐；前端无 404 页/管理后台/推荐页；流式记录不落 `session_id` 列；未做语义缓存、Token 预算/模型路由、Rerank 服务接入、知识库管理后台、Testcontainers/Playwright/OTel（Outbox、定时任务分布式锁、旧集合清理已在 P2 补齐）。
 
@@ -20521,7 +20521,7 @@ docker compose up -d --build
 - **v0.4 企业后端版** —— 你在第 15–22 课进入 Spring Boot 世界，具备大厂后端开发的完整工具箱；
 - **v0.5 AI 全栈版** —— 你在第 23–25 课打通 Java + Python + RAG + Docker 全链路；
 - **v0.6 前端体验版** —— 你在第 26 课用 Vue 3 + Vite + Element Plus + Pinia + Axios 搭出正式前端工程，实现登录、点单、订单与 AI 流式客服，并用 Nginx 容器化接入 Compose；
-- **v0.7 AI 工程化版** —— 你在模块七（第 27–36 课，第二册）给项目装上真实 LLM 流式、Embedding/向量库、混合检索 + Rerank、RAG 评估体系、Prompt/会话/安全、缓存限流容错、Spring AI/LangChain4j、Agent/MCP、可观测性与成本、CI/CD 上线验收；项目已落地 v0.7 核心并完成真实 API 联调，见 [附录 H](notes/08-附录/H-v0.7落地记录与OpenCodeGo配置.md)；
+- **v0.7 AI 工程化版** —— 你在模块七（第 27–36 课，第二册）给项目装上真实 LLM 流式、Embedding/向量库、混合检索 + Rerank、RAG 评估体系、Prompt/会话/安全、缓存限流容错、Spring AI/LangChain4j、Agent/MCP、可观测性与成本、CI/CD 上线验收；项目已落地 v0.7 核心 + 2026-12-20 增补 + P0/P1/P2（Outbox、分布式锁、TraceId、评估门禁、故障演练等），并在 GitHub Actions 跑通（`8a71270`），见 [附录 H](notes/08-附录/H-v0.7落地记录与OpenCodeGo配置.md)；
 - **模块六** —— 你拿到了从"能跑"到"生产级"的地图：向量检索、Spring AI、微服务、可观测性、流式交互、Agent；模块七把地图上的关键站点落成了可执行代码与验收标准。
 
 **你已经掌握的**：
