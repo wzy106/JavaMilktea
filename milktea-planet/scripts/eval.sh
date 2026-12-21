@@ -5,9 +5,10 @@
 #   scripts/eval.sh --real          # 真实 OpenCode Go：护栏 + 检索 + 生成 + 流式 + 回写报告/基线对比
 #   scripts/eval.sh --mock --retrieval-only
 #   scripts/eval.sh --real --retrieval-only --concurrency 4
-#   scripts/eval.sh --real --judge  # 额外跑 LLM-as-Judge 小样本（真实 LLM）
+#   scripts/eval.sh --real --judge  # 额外跑 LLM-as-Judge 小样本（真实 LLM；默认 JUDGE_MODEL）
+#   scripts/eval.sh --real --judge --compare-model kimi-k3   # 双评审对比（主评审 + 第二评审）
 # 范围参数：--retrieval-only | --generation-only | --streaming-only | --guardrails-only
-# 其它：--no-baseline  --concurrency N  --stream-limit N  --judge-limit N
+# 其它：--no-baseline  --concurrency N  --stream-limit N  --judge-limit N  --compare-model MODEL
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,6 +19,7 @@ RUN_JUDGE=0
 CONCURRENCY="${EVAL_CONCURRENCY:-4}"
 STREAM_LIMIT="${EVAL_STREAM_LIMIT:-4}"
 JUDGE_LIMIT="${EVAL_JUDGE_LIMIT:-5}"
+COMPARE_MODEL=""
 
 usage() {
   sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
@@ -42,6 +44,9 @@ while [ $# -gt 0 ]; do
     --judge-limit)
       [ $# -ge 2 ] || { echo "--judge-limit 需要参数" >&2; exit 2; }
       JUDGE_LIMIT="$2"; shift ;;
+    --compare-model)
+      [ $# -ge 2 ] || { echo "--compare-model 需要参数" >&2; exit 2; }
+      COMPARE_MODEL="$2"; shift ;;
     --help|-h) usage; exit 0 ;;
     *) echo "未知参数: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -197,9 +202,13 @@ fi
 
 if [ "$RUN_JUDGE" = "1" ]; then
   echo "==> [real] LLM-as-Judge 小样本（${JUDGE_LIMIT} 条，额外消耗 LLM 额度）"
+  JUDGE_ARGS=()
+  if [ -n "$COMPARE_MODEL" ]; then
+    JUDGE_ARGS+=(--compare-model "$COMPARE_MODEL")
+  fi
   docker compose exec -T python-ai python evaluation/evaluate_judge.py \
     --base-url http://127.0.0.1:8000 --gate --limit "$JUDGE_LIMIT" \
-    --report evaluation/reports/judge_eval.json
+    --report evaluation/reports/judge_eval.json ${JUDGE_ARGS[@]+"${JUDGE_ARGS[@]}"}
   copy_real_reports judge_eval
 fi
 

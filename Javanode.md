@@ -20243,11 +20243,11 @@ INSERT INTO members (phone, name, password_hash, role) VALUES
 | **Java 可观测** | `micrometer-registry-prometheus` + `/actuator/prometheus`；自定义 `milktea_ai_chat_requests_total{mode,result}`、`milktea_ai_feedback_total{rating}`；Actuator 暴露收口为 health/info/prometheus |
 | **可选观测栈** | Compose `profiles: ["observability"]` 增加 Prometheus v3.1.0 + Grafana 11.4.0；`observability/` 提供抓取配置、告警规则、数据源与看板自动配置 |
 | **前端** | 流式失败非 4xx 自动回退非流式 `/api/ai/chat`；Element Plus 按需引入（主 chunk >1MB → 约 129KB）；`ElConfigProvider` 保留中文 locale |
-| **测试** | Python **66** 个（新增 usage 解析、Alias/蓝绿命名、Token 估算、KB 版本联动、评估基线/缓存、门禁配置/摘要、坏例导出、护栏评估、流式/Judge 解析、TraceId、旧集合前缀）；Java **48** 个（12 个测试类：4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库、TraceIdFilter、Outbox、SchedulerLock） |
+| **测试** | Python **69** 个（新增 usage 解析、Alias/蓝绿命名、Token 估算、KB 版本联动、评估基线/缓存、门禁配置/摘要、坏例导出、护栏评估、流式/Judge 解析、TraceId、旧集合前缀）；Java **48** 个（12 个测试类：4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库、TraceIdFilter、Outbox、SchedulerLock） |
 
 **实测结果（2026-12-20，Docker 全栈 + 真实 OpenCode Go）**：
 
-- 构建：后端 `mvn package` ✅、前端 `npm run build` ✅（Vite 6，无体积告警）、`docker compose config -q` ✅；Python 66/66、Java 48/48。
+- 构建：后端 `mvn package` ✅、前端 `npm run build` ✅（Vite 6，无体积告警）、`docker compose config -q` ✅；Python 69/69、Java 48/48。
 - 登录锁定：连续 5 次 401，第 6 次 429；清理后恢复 401。登出黑名单：旧 Token 401，另一 Token 200。
 - 非流式：首次 4.53s `hit=true degraded=false historyId=1`；重复问题 0.03s 命中缓存、答案一致。
 - 流式：`sessionId` 生效（Redis 会话 LLEN=4）；退款→「那优惠券呢？」追问正确回答 24 小时返还；done 含 `historyId` 且落库；旧参数 `session_id` 兼容。
@@ -20257,8 +20257,9 @@ INSERT INTO members (phone, name, password_hash, role) VALUES
 - 生成评估（60 条，含 4 条多轮回放，真实 `deepseek-v4.1-flash`）：`errors=0`、`refusal_accuracy=1.000`（7/7）、`citation_rate=0.883`（53/53 有回答题带引用）、`avg_keyword_coverage=0.825`、`degraded_rate=0.000`、`avg_latency_s=2.68`，`[GATE PASS]`。
 - 评估集扩充：15 → 36 → **60 条**（53 知识问答 + 7 拒答；easy 30 / medium 22 / hard 8；4 条多轮 q053–q056；覆盖 KB001–KB006 每篇 8~11 题）；`evaluate_generation.py` 支持 `history` 多轮回放与随机 `run_tag` 会话隔离；报告 `reports/retrieval_eval.json`、`reports/generation_eval.json` 已更新。
 - P0 Loop 工程：`scripts/verify.sh`（全量验证约 88s）、`scripts/eval.sh`（`--mock` 约 24s / `--real` 真实评估并回写报告对比基线）；`evaluate_retrieval.py --concurrency` + `evaluation/embedding_cache.py` 磁盘缓存（60 条真实检索缓存后约 13s，原先十余分钟）；`evaluation/baseline.py` + `evaluation/baselines/*.json` 相对回退门禁（新增 8 个单测）；`_mock_answer` 带 `[n]` 引用；CI 增加 Qdrant service 与 `../scripts/eval.sh --mock`；**GitHub Actions 已实跑通过**（`milktea-planet-ci #1` @ `8a71270`，4 个 job 全绿，约 44s）。
-- P1 Loop 增强：`gate_thresholds.json` 门禁配置化；`report_summary.py` 生成 `.summary.json/.md`（retrieval/generation/guardrail/streaming/judge 报告+摘要已提交）；护栏评估 35 条（11 注入/12 正常/4 PII/5 输出/3 引用）全部通过并建基线；流式 TTFT 评估真实 4 条（errors=0、done=1.0、avg_ttft=3.284s、P95=7.71s、avg_total=3.485s）；LLM-as-Judge 真实 3 条（faithfulness 4.667、relevance 5.0、clarity 5.0）；`export_bad_cases.py` 导出点踩/降级/未命中坏例候选（去重、写入 `candidates/` 已忽略）；全链路 TraceId（Java `TraceIdFilter` + 日志 MDC 模式 + `AsyncConfig` TaskDecorator + 客户端透传；Python `trace.py` 中间件/日志/LLM 头；直连/Java 非流式/SSE 均验证贯通）；`observability/SLO.md` + `alerts.yml` 8 条规则（promtool `SUCCESS: 8 rules found`）；`eval.sh --mock` 扩展为护栏+检索+生成+流式（本机约 28s 全过）；测试 Python 65、Java 37。
-- P2 可靠性/运维：事务性 Outbox（支付事务写 `outbox_message`，提交后经 `notifyExecutor` 异步投递；`OutboxRelayTask` 每 5s 中继，指数退避 5s~300s、最多 5 次后 FAILED；Rabbit 超时 3s）；实测正常支付 SENT/retry0，停 RabbitMQ 后支付 0.03s 返回且 outbox PENDING，恢复后自动补发 SENT retry2、发券/积分正常；`SchedulerLockService`（Redis SET NX EX + Lua 释放，fail-open）接入超时订单与 Outbox 中继；Python 新增 `ai_ttft_seconds`/`ai_retrieval_duration_seconds`/`ai_llm_duration_seconds` 阶段直方图，Grafana 新增 4 面板共 14 个；`scripts/fault_drill.py` 故障演练 11.5s 通过；`scripts/loadtest.js` k6 短压测 106 请求 0 失败；`ingest.py --prune-old` 清理旧集合验证通过；测试 Python 66、Java 48（12 个测试类）。
+- P1 Loop 增强：`gate_thresholds.json` 门禁配置化；`report_summary.py` 生成 `.summary.json/.md`（retrieval/generation/guardrail/streaming/judge 报告+摘要已提交）；护栏评估 35 条（11 注入/12 正常/4 PII/5 输出/3 引用）全部通过并建基线；流式 TTFT 评估真实 4 条（errors=0、done=1.0、avg_ttft=3.284s、P95=7.71s、avg_total=3.485s）；LLM-as-Judge 真实 3 条（faithfulness 4.667、relevance 5.0、clarity 5.0）；`export_bad_cases.py` 导出点踩/降级/未命中坏例候选（去重、写入 `candidates/` 已忽略）；全链路 TraceId（Java `TraceIdFilter` + 日志 MDC 模式 + `AsyncConfig` TaskDecorator + 客户端透传；Python `trace.py` 中间件/日志/LLM 头；直连/Java 非流式/SSE 均验证贯通）；`observability/SLO.md` + `alerts.yml` 8 条规则（promtool `SUCCESS: 8 rules found`）；`eval.sh --mock` 扩展为护栏+检索+生成+流式（本机约 28s 全过）；测试 Python 69、Java 48。
+- P2 可靠性/运维：事务性 Outbox（支付事务写 `outbox_message`，提交后经 `notifyExecutor` 异步投递；`OutboxRelayTask` 每 5s 中继，指数退避 5s~300s、最多 5 次后 FAILED；Rabbit 超时 3s）；实测正常支付 SENT/retry0，停 RabbitMQ 后支付 0.03s 返回且 outbox PENDING，恢复后自动补发 SENT retry2、发券/积分正常；`SchedulerLockService`（Redis SET NX EX + Lua 释放，fail-open）接入超时订单与 Outbox 中继；Python 新增 `ai_ttft_seconds`/`ai_retrieval_duration_seconds`/`ai_llm_duration_seconds` 阶段直方图，Grafana 新增 4 面板共 14 个；`scripts/fault_drill.py` 故障演练 11.5s 通过；`scripts/loadtest.js` k6 短压测 106 请求 0 失败；`ingest.py --prune-old` 清理旧集合验证通过；测试 Python 69、Java 48（12 个测试类）。
+- LLM-as-Judge 独立评审模型（2026-12-21）：`evaluate_judge.py` 支持 `JUDGE_MODEL=glm-5.3`（与生成 `deepseek-v4.1-flash` 解耦）、`JUDGE_BASE_URL`/`JUDGE_API_KEY`（留空复用 `LLM_*`）、`JUDGE_TEMPERATURE=0`、`JUDGE_MAX_TOKENS=800`；`--compare-model kimi-k3` 双评审对比。真实 3 条：主评审 glm-5.3 `4.667/5.0/5.0`，对比 kimi-k3 `4.0/5.0/5.0`；9 对分数一致率 0.889、平均分差 0.222；faithfulness 一致率 0.667（q001 GLM 4 vs Kimi 2，体现对参考答案外延伸信息的严格度差异）。报告记录 `judge_model`/`judge_prompt_version`/`compare_*`/`judge_agreement`；新增 3 个单测（Python 69）。
 - 流式 usage：日志 `[LLM] stream ... usage=744（来自网关 usage）`，`/metrics` 的 tokens/cost 正常累加。
 - 容错：停 `python-ai` 后非流式 200 + `degraded=true`（5.06s）落库，流式返回 `type=error`，重启恢复。
 - 观测栈：Prometheus 三个 target 全部 up，`ai_requests_total` / `ai_tokens_total` / `milktea_ai_chat_requests_total` 有数据；Grafana 自动加载看板；验证后停止 profile。
@@ -20418,7 +20419,7 @@ avg_keyword_coverage=0.817  degraded_rate=0.000  avg_latency=5.14s
 
 #### P8 交付（部分）
 
-- 新增根目录 `.github/workflows/ci.yml`：后端 `./mvnw verify`、前端 `npm ci && npm run build`、Python 编译+单测（2026-12-20 更新为 66 个 + `ingest.py --dry-run` + Qdrant service 与 `../scripts/eval.sh --mock`（含护栏/流式），禁用 Redis、不依赖外部 Key）、Compose 配置校验（**已在 GitHub Actions 实跑通过**：`milktea-planet-ci #1` @ `8a71270`，4 job 全绿，约 44s）。CI 跨平台加固：Node 22（unplugin 需 ≥20.19）、`mvnw`/`scripts/*.sh` 做 LF 归一化且用 `bash ../scripts/eval.sh` 调用、`mvnw` 缺 wrapper 回退系统 mvn、Qdrant 就绪最多等 30s、支持 `workflow_dispatch` / `permissions` / 并发取消 / job 超时；各 job 已在 Linux 容器/Node 20/22 模拟验证。
+- 新增根目录 `.github/workflows/ci.yml`：后端 `./mvnw verify`、前端 `npm ci && npm run build`、Python 编译+单测（2026-12-20 更新为 69 个 + `ingest.py --dry-run` + Qdrant service 与 `../scripts/eval.sh --mock`（含护栏/流式），禁用 Redis、不依赖外部 Key）、Compose 配置校验（**已在 GitHub Actions 实跑通过**：`milktea-planet-ci #1` @ `8a71270`，4 job 全绿，约 44s）。CI 跨平台加固：Node 22（unplugin 需 ≥20.19）、`mvnw`/`scripts/*.sh` 做 LF 归一化且用 `bash ../scripts/eval.sh` 调用、`mvnw` 缺 wrapper 回退系统 mvn、Qdrant 就绪最多等 30s、支持 `workflow_dispatch` / `permissions` / 并发取消 / job 超时；各 job 已在 Linux 容器/Node 20/22 模拟验证。
 - 2026-12-20 增补：`micrometer-registry-prometheus` 与 `/actuator/prometheus`；`observability/`（Prometheus/Grafana 可选 profile）；`sql/migrations/V2__ai_feedback.sql`；`docker-compose.yml` 增加 `KB_VERSION_CACHE_TTL_SECONDS`、`BM25_MIN_SCORE` 与 `observability` profile；**未做**：Kubernetes/灰度发布自动化、知识库管理后台、HTTPS。
 - `docker-compose.yml` 扩展：新增 Qdrant、`python-ai` 依赖 qdrant/redis、注入 Redis/Qdrant/评估/限流/Rerank 环境变量；`KB_VERSION`。
 - 未做：Kubernetes/灰度发布自动化、反馈 👍/👎 接口与表（第 30 课 SQL 仅为笔记设计）、知识库管理后台、自动蓝绿 Alias 切换、HTTPS。
@@ -20466,7 +20467,7 @@ AI_RATE_GLOBAL_PER_SECOND=20
 ```bash
 cd C:\Users\wzyls\Desktop\JavaLearn\milktea-planet
 
-# 1) Python 单元测试（66 个）
+# 1) Python 单元测试（69 个）
 cd ai-service && ./.venv/Scripts/python.exe -m unittest discover -s tests -v
 
 # 2) 单元测试（容器内版本）
@@ -20499,14 +20500,14 @@ docker compose up -d --build
 ### 5. 仍待完善（按优先级，更新于 2026-12-20）
 
 1. **Rerank 服务接入**：配置 `RERANK_URL` 后按评估集校准 `RERANK_MIN_SCORE`，对比 RRF-only 与 Rerank 的 Hit/MRR/生成质量/延迟。
-2. **评估扩样与 Ragas**：评估集已 15 → 36 → **60 条**（53 知识问答 + 7 拒答，含 8 hard、4 多轮）；✅ 已加护栏 35 条、流式 TTFT、小样本 LLM-as-Judge、报告摘要与基线门禁；继续扩充到 100+（点踩坏例经 `export_bad_cases.py` 回流）；接入 Ragas/规模化 LLM-as-Judge；阈值消融（`BM25_MIN_SCORE` 已按 36 条子集校准，扩集后仍通过）。
+2. **评估扩样与 Ragas**：评估集已 15 → 36 → **60 条**（53 知识问答 + 7 拒答，含 8 hard、4 多轮）；✅ 已加护栏 35 条、流式 TTFT、独立模型小样本 LLM-as-Judge + 双评审对比、报告摘要与基线门禁；继续扩充到 100+（点踩坏例经 `export_bad_cases.py` 回流）；接入 Ragas/规模化 LLM-as-Judge；阈值消融（`BM25_MIN_SCORE` 已按 36 条子集校准，扩集后仍通过）。
 3. ~~知识库版本与蓝绿~~ ✅（2026-12-20）：`ingest.py --version/--no-switch/--switch/--status` + Alias 原子切换 + `active_kb_version()` 联动缓存；旧集合需手动清理。
 4. **完整可观测栈**：✅ Prometheus/Grafana 可选 profile、8 条告警规则、14 面板（含 TTFT/LLM/检索耗时/成本）、Java Micrometer + Python 阶段直方图已补；**未做**：OpenTelemetry/Jaeger、Langfuse。
 5. **反馈闭环**：✅ `ai_feedback` 表 + `POST /api/ai/feedback` + 前端 👍/👎 + 幂等 upsert + 指标；✅ `export_bad_cases.py` 导出点踩/降级/未命中候选到 `candidates/`（去重、需人工标注）；**未做**：标注后台/自动回流流水线。
 6. **流式 Token 计量**：✅ 解析流式 usage chunk + 无 usage 时字符近似估算并打标；**未做**：平台账单对账。
 7. **安全加固**：✅ 登录锁定（5 次/15 分钟）、JWT 登出黑名单（jti）、Java 限流 Lua 原子化、Actuator 暴露收口、护栏评估 35 条与 TraceId 贯通；**未做**：Vault/KMS、HTTPS、上传/原生 HTML 输出边界测试、`/actuator/prometheus` 内网收口、OpenTelemetry/Jaeger。
 8. **交付**：✅ 已有 `fault_drill.py`、k6 `loadtest.js`、`observability/SLO.md` 与 8 条告警规则、GitHub Actions CI 实跑通过（`milktea-planet-ci #1` @ `8a71270`）；未做 Kubernetes/Helm、镜像扫描、备份恢复演练、CI 级 SLO 门禁。
-9. **工程一致性**：✅ Java 测试 3 → **48 个**（12 个测试类）、Python 66 个；**未做**：Controller/Testcontainers 集成测试、Playwright E2E。
+9. **工程一致性**：✅ Java 测试 3 → **48 个**（12 个测试类）、Python 69 个；**未做**：Controller/Testcontainers 集成测试、Playwright E2E。
 10. **功能遗留**：AI 推荐仍为规则推荐；前端无 404 页/管理后台/推荐页；流式记录不落 `session_id` 列；未做语义缓存、Token 预算/模型路由、Rerank 服务接入、知识库管理后台、Testcontainers/Playwright/OTel（Outbox、定时任务分布式锁、旧集合清理已在 P2 补齐）。
 
 ---

@@ -1,71 +1,132 @@
 {
   "total": 3,
   "errors": 0,
+  "judge_model": "glm-5.3",
+  "judge_prompt_version": "judge-2026-12-21-v1",
+  "judge_temperature": 0.0,
   "avg_faithfulness": 4.667,
   "avg_relevance": 5.0,
   "avg_clarity": 5.0,
-  "avg_rag_latency_s": 0.01,
-  "avg_judge_latency_s": 3.46,
+  "avg_rag_latency_s": 35.44,
+  "avg_judge_latency_s": 3.84,
   "results": [
     {
       "id": "q001",
       "question": "会员积分怎么算？",
       "status": "ok",
-      "rag_latency_s": 0.01,
-      "judge_latency_s": 4.5,
+      "rag_latency_s": 24.04,
+      "judge_latency_s": 4.64,
       "rag_hit": true,
       "rag_degraded": false,
       "scores": {
         "faithfulness": 4,
         "relevance": 5,
         "clarity": 5,
-        "reason": "核心计算与抵扣规则完全忠于参考答案，但额外补充的12个月有效期及退款扣回积分等内容未在参考资料中体现，属未验证的延伸信息。"
+        "reason": "核心积分计算与抵扣规则与参考答案完全一致且直接回答问题、表达清晰，但额外补充了参考答案未提及的12个月有效期和退款扣回积分等无法核实的信息，忠实度略降。"
       },
       "judge_usage": {
-        "prompt_tokens": 303,
-        "completion_tokens": 165
+        "prompt_tokens": 326,
+        "completion_tokens": 792
       },
-      "answer_preview": "会员积分按每笔已支付订单的实付金额计算：每满 1 元累计 1 积分，不足 1 元的部分不计。[1]\n\n积分在下单时可用于抵扣，100 积分可抵 1 元，单笔订单最多抵扣订单金额的 30%；积分自获得之日起 12 个月内有效，到期未使用的积分将自动清零；订单取消或退款后，该订单获得的积分也会同步扣回。[1]"
+      "answer_preview": "会员积分规则如下：\n\n- 每笔已支付订单按实付金额计算，每满 1 元累计 1 积分，不足 1 元的部分不计 [1]。\n- 积分可在下单时抵扣，100 积分抵 1 元，单笔订单最多抵扣订单金额的 30% [1]。\n- 积分自获得之日起 12 个月内有效，到期未使用的积分将自动清零 [1]。\n- 订单取消或退款后，该订单获",
+      "compare_scores": {
+        "faithfulness": 2,
+        "relevance": 5,
+        "clarity": 5,
+        "reason": "核心累计与抵扣规则准确，但额外编造了积分12个月有效、到期清零及退款扣回等参考答案未提及的规则。"
+      },
+      "compare_judge_usage": {
+        "prompt_tokens": 390,
+        "completion_tokens": 251
+      },
+      "compare_judge_latency_s": 5.26
     },
     {
       "id": "q002",
       "question": "积分会过期吗？",
       "status": "ok",
-      "rag_latency_s": 0.01,
-      "judge_latency_s": 4.24,
+      "rag_latency_s": 43.96,
+      "judge_latency_s": 4.07,
       "rag_hit": true,
       "rag_degraded": false,
       "scores": {
         "faithfulness": 5,
         "relevance": 5,
         "clarity": 5,
-        "reason": "回答准确说明积分12个月有效、到期自动清零，直接回答过期问题且表达清晰，无编造或矛盾。"
+        "reason": "回答直接确认积分会过期，准确复述12个月有效期及到期自动清零规则，无编造无矛盾，表达清晰简洁。"
       },
       "judge_usage": {
-        "prompt_tokens": 225,
-        "completion_tokens": 186
+        "prompt_tokens": 205,
+        "completion_tokens": 645
       },
-      "answer_preview": "积分会过期。积分自获得之日起 12 个月内有效，到期未使用的积分将自动清零 [1]。建议您在有效期内及时使用，避免积分失效。"
+      "answer_preview": "积分会过期。积分自获得之日起 12 个月内有效，到期未使用的积分将自动清零 [1]。",
+      "compare_scores": {
+        "faithfulness": 5,
+        "relevance": 5,
+        "clarity": 5,
+        "reason": "回答直接确认积分会过期，并准确说明12个月有效期和到期清零，虽省略退款扣回但不影响本题，表达简洁清晰。"
+      },
+      "compare_judge_usage": {
+        "prompt_tokens": 281,
+        "completion_tokens": 369
+      },
+      "compare_judge_latency_s": 6.54
     },
     {
       "id": "q003",
       "question": "优惠券可以叠加使用吗？",
       "status": "ok",
-      "rag_latency_s": 0.01,
-      "judge_latency_s": 1.64,
+      "rag_latency_s": 38.33,
+      "judge_latency_s": 2.8,
       "rag_hit": true,
       "rag_degraded": false,
       "scores": {
         "faithfulness": 5,
         "relevance": 5,
         "clarity": 5,
-        "reason": "回答准确完整复述了参考答案的三点限制，直接切题，表述简洁清晰。"
+        "reason": "模型回答与参考答案内容完全一致，直接明确回答了不可叠加使用，并准确补充了限用一张及不与会员日折扣同享的细节，表达清晰简洁。"
       },
       "judge_usage": {
-        "prompt_tokens": 220,
-        "completion_tokens": 47
+        "prompt_tokens": 202,
+        "completion_tokens": 281
       },
-      "answer_preview": "优惠券不可以叠加使用哦～每笔订单只能使用一张优惠券，并且优惠券不能与会员日折扣同时享受。[1]"
+      "answer_preview": "不可以。每笔订单只能使用一张优惠券，优惠券不能叠加使用，也不能同时享受会员日折扣。[1]",
+      "compare_scores": {
+        "faithfulness": 5,
+        "relevance": 5,
+        "clarity": 5,
+        "reason": "回答与参考答案完全一致，明确说明每单限用一张、不可叠加且不与会员日折扣同享，表达简洁清晰。"
+      },
+      "compare_judge_usage": {
+        "prompt_tokens": 277,
+        "completion_tokens": 164
+      },
+      "compare_judge_latency_s": 4.32
     }
-  ]
+  ],
+  "compare_judge_model": "kimi-k3",
+  "compare_errors": 0,
+  "compare_avg_faithfulness": 4.0,
+  "compare_avg_relevance": 5.0,
+  "compare_avg_clarity": 5.0,
+  "compare_avg_judge_latency_s": 5.37,
+  "judge_agreement": {
+    "compared_pairs": 9,
+    "exact_agreement_rate": 0.889,
+    "mean_abs_diff": 0.222,
+    "by_field": {
+      "faithfulness": {
+        "exact_agreement_rate": 0.667,
+        "mean_abs_diff": 0.667
+      },
+      "relevance": {
+        "exact_agreement_rate": 1.0,
+        "mean_abs_diff": 0.0
+      },
+      "clarity": {
+        "exact_agreement_rate": 1.0,
+        "mean_abs_diff": 0.0
+      }
+    }
+  }
 }

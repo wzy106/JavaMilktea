@@ -15,7 +15,9 @@ from evaluation.export_bad_cases import (
     history_query, normalize_question,
 )
 from evaluation.evaluate_guardrails import evaluate_rows as evaluate_guardrail_rows, load_cases
-from evaluation.evaluate_judge import parse_judge_json
+from evaluation.evaluate_judge import (
+    JUDGE_PROMPT_VERSION, build_judge_config, compute_agreement, parse_judge_json,
+)
 from evaluation.evaluate_streaming import _percentile, summarize_results as summarize_stream_results
 from evaluation.gate_config import check_absolute, load_gate_config
 from evaluation.report_summary import build_summary, render_markdown, write_summary
@@ -221,6 +223,52 @@ class StreamingAndJudgeTest(unittest.TestCase):
             parse_judge_json("not json")
         with self.assertRaises(ValueError):
             parse_judge_json('{"faithfulness": 4}')
+
+    def test_build_judge_config_falls_back_to_llm_env(self):
+        import os
+        from unittest.mock import patch
+        env = {
+            "LLM_BASE_URL": "http://llm.test/v1", "LLM_API_KEY": "k", "LLM_MODEL": "gen-model",
+            "LLM_SESSION_HEADER": "x-opencode-session",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            cfg = build_judge_config()
+        self.assertEqual(cfg.model, "gen-model")
+        self.assertEqual(cfg.base_url, "http://llm.test/v1")
+        self.assertEqual(cfg.api_key, "k")
+        self.assertEqual(cfg.temperature, 0.0)
+        self.assertEqual(cfg.session_header, "x-opencode-session")
+        self.assertEqual(JUDGE_PROMPT_VERSION, "judge-2026-12-21-v1")
+
+    def test_build_judge_config_honors_judge_env_and_override(self):
+        import os
+        from unittest.mock import patch
+        env = {
+            "LLM_BASE_URL": "http://llm.test/v1", "LLM_API_KEY": "k", "LLM_MODEL": "gen-model",
+            "JUDGE_MODEL": "glm-5.3", "JUDGE_BASE_URL": "http://judge.test/v1",
+            "JUDGE_API_KEY": "jk", "JUDGE_TEMPERATURE": "0.1", "JUDGE_MAX_TOKENS": "512",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            cfg = build_judge_config()
+            overridden = build_judge_config("kimi-k3")
+        self.assertEqual((cfg.model, cfg.base_url, cfg.api_key), ("glm-5.3", "http://judge.test/v1", "jk"))
+        self.assertEqual((cfg.temperature, cfg.max_tokens), (0.1, 512))
+        self.assertEqual(overridden.model, "kimi-k3")
+        self.assertEqual(overridden.api_key, "jk")
+
+    def test_compute_judge_agreement(self):
+        results = [
+            {"status": "ok", "scores": {"faithfulness": 5, "relevance": 4, "clarity": 5},
+             "compare_scores": {"faithfulness": 5, "relevance": 4, "clarity": 4}},
+            {"status": "ok", "scores": {"faithfulness": 4, "relevance": 5, "clarity": 4},
+             "compare_scores": {"faithfulness": 4, "relevance": 5, "clarity": 4}},
+            {"status": "ok", "scores": {"faithfulness": 4, "relevance": 4, "clarity": 4}},
+        ]
+        ag = compute_agreement(results)
+        self.assertEqual(ag["compared_pairs"], 6)
+        self.assertAlmostEqual(ag["exact_agreement_rate"], round(5 / 6, 3))
+        self.assertAlmostEqual(ag["mean_abs_diff"], round(1 / 6, 3))
+        self.assertEqual(ag["by_field"]["clarity"]["exact_agreement_rate"], 0.5)
 
 
 class TraceTest(unittest.TestCase):

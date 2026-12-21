@@ -146,9 +146,9 @@ milktea-planet/
 
 - 后端：`./mvnw clean package` ✅ —— **70 个 Java 主源文件**编译通过，**12 个测试类 48 个用例全部通过**（`JwtUtilsTest` 3、`AiServiceClientTest` 3、`AiResilienceServiceTest` 4、`TokenBlacklistServiceTest` 4、`JwtAuthenticationFilterTest` 3、`AuthControllerTest` 3、`LoginAttemptServiceTest` 5、`FeedbackServiceTest` 5、`ChatHistoryServiceTest` 4、`TraceIdFilterTest` 3、`OutboxServiceTest` 6、`SchedulerLockServiceTest` 5），产出 `backend/target/milktea-planet-backend-0.7.0.jar`（Spring Boot 可执行 JAR）。
 - 前端：`npm ci && npm run build` ✅ —— Vite 6 生产构建成功，产出 `frontend/dist/`；Element Plus 改为 **`unplugin-auto-import` + `unplugin-vue-components` 按需引入**，主 chunk 从 >1MB 降至约 129KB（无体积告警）。
-- Python：`python -m py_compile` ✅ + **66 个 unittest 全部通过**（原 32 个 + 流式 usage 解析、Alias/蓝绿命名、Token 估算、KB 版本联动 15 个 + 基线对比/Embedding 缓存 8 个 + 门禁配置/摘要/坏例导出/护栏评估/流式与 Judge 解析/TraceId 10 个 + 旧集合前缀 1 个）。
+- Python：`python -m py_compile` ✅ + **69 个 unittest 全部通过**（原 32 个 + 流式 usage 解析、Alias/蓝绿命名、Token 估算、KB 版本联动 15 个 + 基线对比/Embedding 缓存 8 个 + 门禁配置/摘要/坏例导出/护栏评估/流式与 Judge 解析/TraceId 10 个 + 旧集合前缀 1 个 + Judge 独立模型/双评审一致性 3 个）。
 - Compose：`docker compose config -q` ✅ 配置校验通过（含 `observability` profile）。
-- 统一脚本：`./scripts/verify.sh` ✅（Python 66 + Java 48 + 前端构建 + Compose 校验）；`./scripts/eval.sh --mock` ✅（护栏 + 检索 + 生成 + 流式，离线约 28s）；`./scripts/eval.sh --real --streaming-only --judge --judge-limit 3` ✅（真实流式 + Judge 小样本，基线/阈值门禁通过）；`scripts/fault_drill.py` ✅（故障演练约 11.5s）；k6 `scripts/loadtest.js` ✅（短压测 106 请求 0 失败）。
+- 统一脚本：`./scripts/verify.sh` ✅（Python 69 + Java 48 + 前端构建 + Compose 校验）；`./scripts/eval.sh --mock` ✅（护栏 + 检索 + 生成 + 流式，离线约 28s）；`./scripts/eval.sh --real --streaming-only --judge --judge-limit 3 --compare-model kimi-k3` ✅（真实流式 + 双评审小样本，基线/阈值门禁通过）；`scripts/fault_drill.py` ✅（故障演练约 11.5s）；k6 `scripts/loadtest.js` ✅（短压测 106 请求 0 失败）。
 - 接入真实 OpenCode Go + Qdrant：Embedding 入库 6 chunk、检索评估 60 条 Hit/Recall@3 = 1.000、MRR@3 = 0.991、NDCG@3 = 0.993（拒答召回 1.000、误拒答 0）、全栈端到端验证通过（见下节）。
 
 ## 容器端到端联调记录（Docker Desktop）
@@ -188,6 +188,7 @@ milktea-planet/
 | LLM 模型 | `deepseek-v4.1-flash` | 1M 上下文；也支持 `deepseek-v4-pro`、`glm-5.3`、`kimi-k3` 等（按套餐可用为准） |
 | OpenCode 必需请求头 | `x-opencode-session: <稳定会话ID>`、清晰的 `User-Agent` | 已在 `llm_client.py` 支持（`LLM_SESSION_HEADER=x-opencode-session`、`LLM_USER_AGENT=milktea-planet-ai/0.7.0`）；缺少会被网关 400 `MissingSessionID` |
 | Embedding 模型 | `qwen3-embedding-8b`，`dimensions=1024` | 与 `LLM_*` 同一把 Key；`EMBEDDING_API_KEY` 留空时自动复用 `LLM_API_KEY`；`EMBEDDING_SEND_DIMENSIONS=true` |
+| 评审模型（LLM-as-Judge） | `JUDGE_MODEL=glm-5.3`（默认） | 与生成模型 `deepseek-v4.1-flash` 解耦以降低自评偏差；`JUDGE_BASE_URL`/`JUDGE_API_KEY` 留空复用 `LLM_*`；`JUDGE_TEMPERATURE=0`、`JUDGE_MAX_TOKENS=800`；`--compare-model kimi-k3` 可做双评审对比 |
 | 流式参数 | `LLM_STREAM_INCLUDE_USAGE=false` | 不发送 `stream_options`，避免兼容网关拒绝 |
 | 配置文件 | `milktea-planet/.env`（已 `.gitignore`） | 用户已填入 `LLM_API_KEY` → `/health` 返回 `llm_enabled:true`（Key 不提交/不展示） |
 
@@ -234,7 +235,7 @@ milktea-planet/
 | **P5 护栏/多轮** | `guardrails.py`（注入检测/脱敏/输出清理/引用校验）、`session_store.py`（Redis 6 条/TTL30min，内存兜底）、Java/前端透传 `sessionId`（兼容 `session_id`） | 多轮追问正确指代；注入请求返回 HTTP 400；流式多轮经 `sessionId` 参数生效（已修复前端参数名不一致） |
 | **P6 缓存/限流/容错** | `cache.py`（版本化精确缓存）、`rate_limit.py`（Redis Lua 令牌桶）、`KB_VERSION` + Qdrant Alias 蓝绿；Java `AiResilienceService`（Resilience4j 熔断/重试/fallback，4xx 不重试）；Java 限流改 Lua 原子计数 | 同问题缓存 **4.53s→0.03s**；蓝绿 v2 构建→切换→回滚 v1 成功；停 Python 后 Java 返回 `degraded=true` 友好兜底 |
 | **P7 可观测** | `telemetry.py` + `/metrics`（请求/延迟/降级/缓存/护栏/Token/成本/`ai_llm_usage_estimated_total`）；Java Micrometer `/actuator/prometheus`；Compose `observability` profile（Prometheus + Grafana + 告警规则 + 自动看板） | Prometheus 三个 target 全部 up，`ai_requests_total` / `ai_tokens_total` / `milktea_ai_chat_requests_total` 可查；Grafana 自动加载「MilkTea Planet · AI 全栈概览」看板 |
-| **P8 交付** | Compose 7 服务全栈 + 可选观测栈；`.github/workflows/ci.yml`（含 Qdrant 服务 + `scripts/eval.sh --mock`；**GitHub Actions 实跑通过**：`milktea-planet-ci #1` @ `8a71270`，4 job 全绿约 44s）；Dockerfile Maven/PyPI 镜像与 BuildKit 缓存；**66 个 Python 单测 + 48 个 Java 单测**；`scripts/verify.sh`、`scripts/eval.sh`、`scripts/fault_drill.py`、`scripts/loadtest.js` | `docker compose up -d --build` 全栈健康；后端/前端/Python 测试全部通过；统一脚本验证通过 |
+| **P8 交付** | Compose 7 服务全栈 + 可选观测栈；`.github/workflows/ci.yml`（含 Qdrant 服务 + `scripts/eval.sh --mock`；**GitHub Actions 实跑通过**：`milktea-planet-ci #1` @ `8a71270`，4 job 全绿约 44s）；Dockerfile Maven/PyPI 镜像与 BuildKit 缓存；**69 个 Python 单测 + 48 个 Java 单测**；`scripts/verify.sh`、`scripts/eval.sh`、`scripts/fault_drill.py`、`scripts/loadtest.js` | `docker compose up -d --build` 全栈健康；后端/前端/Python 测试全部通过；统一脚本验证通过 |
 
 ### 2026-12-20 增补（v0.7.0 迭代）
 
@@ -246,7 +247,7 @@ milktea-planet/
 - **流式计量**：`LLMClient.stream_chat` 支持解析流末尾 usage chunk（实测 OpenCode Go 即使不发 `stream_options` 也会返回 usage）；无 usage 的网关按字符近似估算并打 `estimated` 指标。
 - **观测栈**：Java 增加 `micrometer-registry-prometheus` 与自定义 AI 指标；`observability/` 提供 Prometheus 抓取配置、告警规则、Grafana 数据源/看板自动配置。
 - **前端**：流式失败（非 4xx）自动回退非流式 `/api/ai/chat` 一次；Element Plus 按需引入大幅减小体积。
-- **测试**：Java 测试从 3 个扩展到 48 个（4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库、TraceId 过滤器、Outbox 重试/投递、定时任务分布式锁）；Python 66 个（含 P0 基线/缓存、P1 门禁/摘要/坏例/护栏/流式/Judge/TraceId 与 P2 旧集合前缀单测）。
+- **测试**：Java 测试从 3 个扩展到 48 个（4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库、TraceId 过滤器、Outbox 重试/投递、定时任务分布式锁）；Python 69 个（含 P0 基线/缓存、P1 门禁/摘要/坏例/护栏/流式/Judge/TraceId、P2 旧集合前缀与 Judge 独立模型/双评审一致性单测）。
 
 **本次实测摘要（2026-12-20，Docker 全栈 + 真实 OpenCode Go）**：
 
@@ -276,7 +277,7 @@ milktea-planet/
 ### Loop 工程基础设施（P0，2026-12-20）
 
 - **统一入口脚本**：
-  - `scripts/verify.sh`：Python 编译/`ingest.py --dry-run`/66 个单测 → Java 48 个单测 → 前端构建 → Compose 配置校验；不调用任何外部 API。
+  - `scripts/verify.sh`：Python 编译/`ingest.py --dry-run`/69 个单测 → Java 48 个单测 → 前端构建 → Compose 配置校验；不调用任何外部 API。
   - `scripts/eval.sh`：默认 `--mock`（护栏 + 伪 Embedding 检索 + mock 生成 + mock 流式，不消耗 API，需 Qdrant 可用）；`--real`（在 `python-ai` 容器内跑真实 OpenCode Go 并自动回写报告/对比基线）；支持 `--retrieval-only`、`--generation-only`、`--streaming-only`、`--guardrails-only`、`--judge`、`--no-baseline`、`--concurrency N`、`--stream-limit N`、`--judge-limit N`。
 - **评估加速**：
   - `evaluate_retrieval.py` 支持 `--concurrency`（默认 4，`EVAL_CONCURRENCY` 可覆盖）；
@@ -292,12 +293,12 @@ milktea-planet/
 - **报告摘要**：`report_summary.py` 在每次评估报告旁生成 `.summary.json` 与 `.summary.md`（指标、门禁结果、失败项、基线 Δ）；已提交当前 `reports/` 下各摘要。
 - **护栏评估**：`evaluate_guardrails.py` + `guardrail_cases.jsonl`（35 条：11 注入 / 12 正常 / 4 PII / 5 输出清理 / 3 引用校验），实测全部通过（注入拦截 11/11、正常误杀 0/12、PII/输出/引用均 1.0）；基线 `baselines/guardrail_eval.json`。
 - **流式 TTFT 评估**：`evaluate_streaming.py` 采样 `--limit` 条流式调用，统计 done 率、delta 率、TTFT 均值/P95、总耗时、降级率与引用率；真实小样本 4 条：`errors=0`、`done_rate=1.0`、`citation_rate=1.0`、`avg_ttft_s=3.284`、`p95_ttft_s=7.71`、`avg_total_s=3.485`（其中 2 条命中答案缓存近似 0s）；`streaming_eval.*` 已提交。
-- **LLM-as-Judge 小样本**：`evaluate_judge.py`（RAG 生成 → 评审模型 JSON 打分，含 `parse_judge_json` 容错）；真实 3 条：`errors=0`、`avg_faithfulness=4.667`、`avg_relevance=5.0`、`avg_clarity=5.0`，`judge_eval.*` 已提交；阈值见配置，建议 3~5 条控制成本。
+- **LLM-as-Judge 小样本（独立评审模型 + 双评审对比，2026-12-21）**：`evaluate_judge.py` 支持 `JUDGE_MODEL`（默认 `glm-5.3`，与生成模型 `deepseek-v4.1-flash` 解耦，降低自评偏差）、`JUDGE_BASE_URL`/`JUDGE_API_KEY`（留空复用 `LLM_*`）、`JUDGE_TEMPERATURE=0`、`JUDGE_MAX_TOKENS=800`；`--judge-model` 可覆盖主评审，`--compare-model kimi-k3` 增加第二评审；报告记录 `judge_model`、`judge_prompt_version`、`compare_*`、`judge_agreement`。真实 3 条：主评审 `glm-5.3` `errors=0`、`avg_faithfulness=4.667`、`relevance=5.0`、`clarity=5.0`；对比评审 `kimi-k3` `faithfulness=4.0`、`relevance=5.0`、`clarity=5.0`；双评审 9 对分数一致率 **0.889（8/9）**、平均分差 0.222；`relevance`/`clarity` 一致率 1.0，`faithfulness` 一致率 0.667（q001 中 GLM 给 4 分、Kimi 给 2 分：对“参考答案之外的延伸信息”严格度不同，正好说明独立评审/双评审的价值）；`judge_eval.*` 已更新；阈值见配置，建议 3~5 条控制成本。
 - **坏例导出（反馈闭环）**：`export_bad_cases.py` 从 `ai_feedback`（点踩）与可选 `chat_history`（降级/未命中）导出带 `needs_review=true` 的候选 JSONL；自动按规范化问题去重并跳过已在 `dataset.jsonl` 的问题；输出到 `evaluation/candidates/`（已 `.gitignore`）；已用测试数据验证反馈/降级坏例导出与去重。
 - **全链路 TraceId**：Java `TraceIdFilter`（沿用合法 `X-Trace-Id` 或生成 32 位 ID、写 MDC、回写响应头、`logging.pattern.console` 带 `[%X{traceId}]`）+ `AsyncConfig` MDC `TaskDecorator`（流式/异步线程继承）+ `AiServiceClient`/`RagStreamClient` 透传；Python `trace.py` 中间件/contextvar，日志统一 `[trace=...]` 前缀，LLM 请求带 `X-Trace-Id`；实测直连 Python、Java 非流式、SSE 流式三路径 trace 在 Java/Python 日志贯通，响应头一致。
 - **SLO 与告警**：新增 `observability/SLO.md`（可用性、错误率、P95、TTFT、降级率、成本、护栏等 SLI/SLO + Runbook）；`alerts.yml` 扩展到 **8 条规则**（目标 down、错误率、P95 延迟、降级占比/速率、网关失败、成本、护栏），`promtool check rules` 校验成功、PyYAML 解析通过。
 - **CI**：`scripts/eval.sh --mock` 扩展为护栏 + 检索 + 生成 + 流式，本机约 28s 全部通过；CI ai-service job 同步覆盖，GitHub Actions 实跑通过（`milktea-planet-ci #1` @ `8a71270`，4 job 全绿，约 44s）。
-- **测试**：Python **65** 个（+10 P1 单测），Java **37** 个（+3 TraceIdFilter 测试）。
+- **测试**：Python **69** 个（P1 +10，P2 +1 旧集合前缀，Judge 独立配置/双评审 +3），Java **48** 个（P1 +3 TraceIdFilter，P2 +11 Outbox/SchedulerLock）。
 
 ### P2 可靠性、可观测细化与运维演练（2026-12-20）
 
@@ -313,7 +314,7 @@ milktea-planet/
   - `scripts/loadtest.js`（k6：browse + ai_chat 场景，含登录、阈值）；用 `grafana/k6` 跑短压测：106 请求、0 失败、browse P95 ~34ms、ai_chat 命中缓存 ~29ms；
   - `scripts/fault_drill.py`：停止/恢复 `python-ai`，验证非流式降级（2.05s 返回 degraded=true）、SSE 返回 error 事件、重启后恢复；实跑约 11.5s 通过。
 - **知识库旧集合清理**：`ingest.py --switch <v> --prune-old` / 入库切换后 `--prune-old` 删除同前缀旧版本物理集合（保留当前目标）；实测清理 `milktea_kb_oldtest` 成功。
-- **测试**：Python **66**（+1 旧集合前缀单测），Java **48**（+11：Outbox 6 + SchedulerLock 5；12 个测试类）。
+- **测试**：Python **69**（+1 旧集合前缀单测），Java **48**（+11：Outbox 6 + SchedulerLock 5；12 个测试类）。
 - **说明**：本批 P2 后，剩余 P2/P3 项见文末“仍未完成”。
 
 ### 当前运行与数据状态

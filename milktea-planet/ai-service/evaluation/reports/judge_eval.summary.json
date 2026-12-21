@@ -1,17 +1,35 @@
 {
   "kind": "judge_eval",
-  "generated_at": "2026-12-20T04:09:24+00:00",
+  "generated_at": "2026-12-21T11:46:04+00:00",
   "total": 3,
   "gate_passed": true,
   "failures": [],
   "metrics": {
     "total": 3,
     "errors": 0,
+    "judge_model": "glm-5.3",
+    "judge_prompt_version": "judge-2026-12-21-v1",
+    "judge_temperature": 0.0,
     "avg_faithfulness": 4.667,
     "avg_relevance": 5.0,
     "avg_clarity": 5.0,
-    "avg_rag_latency_s": 0.01,
-    "avg_judge_latency_s": 3.46
+    "avg_rag_latency_s": 35.44,
+    "avg_judge_latency_s": 3.84,
+    "compare_judge_model": "kimi-k3",
+    "compare_errors": 0,
+    "compare_avg_faithfulness": 4.0,
+    "compare_avg_relevance": 5.0,
+    "compare_avg_clarity": 5.0,
+    "compare_avg_judge_latency_s": 5.37,
+    "judge_agreement.compared_pairs": 9,
+    "judge_agreement.exact_agreement_rate": 0.889,
+    "judge_agreement.mean_abs_diff": 0.222,
+    "judge_agreement.by_field.faithfulness.exact_agreement_rate": 0.667,
+    "judge_agreement.by_field.faithfulness.mean_abs_diff": 0.667,
+    "judge_agreement.by_field.relevance.exact_agreement_rate": 1.0,
+    "judge_agreement.by_field.relevance.mean_abs_diff": 0.0,
+    "judge_agreement.by_field.clarity.exact_agreement_rate": 1.0,
+    "judge_agreement.by_field.clarity.mean_abs_diff": 0.0
   },
   "baseline": null
 }
