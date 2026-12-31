@@ -7319,7 +7319,7 @@ public record RegisterRequest(
         String name,
 
         @NotBlank(message = "密码不能为空")
-        @Size(min = 6, max = 32, message = "密码长度需在 6~32 位之间")
+        @Size(min = 8, max = 32, message = "密码长度需在 8~32 位之间")
         String password
 ) {}
 ```
@@ -7623,7 +7623,7 @@ curl -i -X POST http://localhost:8080/api/auth/register \
   -H "Content-Type: application/json" \
   -d '{"phone":"12345","name":"小甜","password":"123"}'
 # HTTP/1.1 400
-# {"code":400,"message":"phone: 手机号格式不正确; password: 密码长度需在 6~32 位之间","data":null}
+# {"code":400,"message":"phone: 手机号格式不正确; password: 密码长度需在 8~32 位之间","data":null}
 
 # ② JSON 语法错误 -> HTTP 400
 curl -i -X POST http://localhost:8080/api/auth/register \
@@ -8223,6 +8223,7 @@ public class RabbitConfig {
     public static final String ORDER_EXCHANGE = "milktea.order.exchange";
     public static final String COUPON_QUEUE = "milktea.coupon.queue";
     public static final String POINTS_QUEUE = "milktea.points.queue";
+    // 注：当前项目已移除打印小票队列（无消费者导致消息堆积）；下面保留 PRINT_QUEUE 仅作教学示例
     public static final String PRINT_QUEUE = "milktea.print.queue";
     public static final String ORDER_PAID_ROUTING_KEY = "order.paid";
 
@@ -8460,6 +8461,8 @@ public class CouponConsumer {
 
 **打印小票消费者**（`@RabbitListener(queues = PRINT_QUEUE)`）和**积分消费者**（`POINTS_QUEUE`）结构相同：积分消费者在事务里给 `members.points` 加积分并记录积分流水；打印消费者模拟调用打印机 SDK（失败抛异常进死信）。
 
+> 注（2026-12-31）：当前项目已移除 `milktea.print.queue` 及绑定（无消费者），上段打印消费者仅作教学示例；积分/优惠券消费者已改为同事务内用 DB 唯一索引保证幂等，不再把 Redis 去重放在关键路径。
+
 > **`CouponService.issuePaidOrderCoupon` 的示意实现**（体会"数据库唯一索引兜底幂等"）：
 >
 > ```java
@@ -8558,7 +8561,7 @@ public class RabbitConfirmCallback implements RabbitTemplate.ConfirmCallback, Ra
 | 消息发送了但消费者没收到 | routing key 不匹配 binding；交换机类型不对；消息进了别的队列 | 看管理后台 Exchange 的 Bindings 和 Queue 消息数；开 `spring.rabbitmq.template.mandatory=true` + returns 日志 |
 | 消息是乱码二进制 / 消费者反序列化失败 | 用了默认 `SimpleMessageConverter` 的 Java 序列化，或生产/消费端 JSON 字段不一致 | 两边都配 `Jackson2JsonMessageConverter` Bean；DTO 有默认构造 + getter/setter；字段名对齐 |
 | 消费者启动报 `PRECONDITION_FAILED - inequivalent arg for queue` | 队列已存在，但新声明的属性（durable/参数）与旧队列不一致 | 删除重建队列（改名为 v2 更安全，不丢线上数据的话先用新队列名） |
-| 消息重复消费 | ACK 丢失/消费者超时导致重投 | 消费端幂等（Redis 去重 + 唯一索引） |
+| 消息重复消费 | ACK 丢失/消费者超时导致重投 | 消费端幂等（DB 唯一索引 + 与业务写同事务；旧示例的 Redis 去重易因异常丢消息，已移除） |
 | 消费失败无限重试刷屏 | 默认/手动处理不当导致 requeue=true 死循环 | 手动 ACK + `basicNack(requeue=false)` 进死信；加最大重试次数 |
 | 自动 ACK 下消费者宕机丢消息 | 默认 acknowledge-mode=auto：方法返回即确认 | `acknowledge-mode=manual` + 成功后 basicAck |
 | 事务里发消息但消费者查不到数据 | 事务还没提交消息就发出去了 | 事务提交后发（afterCommit / 本地消息表） |
@@ -9146,7 +9149,7 @@ public class DrinkAdminServiceImpl implements DrinkAdminService {
 # 1. 注册
 curl -X POST http://localhost:8080/api/auth/register \
   -H "Content-Type: application/json" \
-  -d '{"phone":"13800000001","name":"小甜","password":"123456"}'
+  -d '{"phone":"13800000001","name":"小甜","password":"12345678"}'
 
 # 2. 登录拿 token
 TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
@@ -10091,7 +10094,7 @@ executor.setTaskDecorator(runnable -> () -> {
 });
 ```
 
-> 项目里的用法：`OrderPayServiceImpl` 在事务提交后，用 `@Async("notifyExecutor")` 发送"积分到账"站内消息（非核心可丢）；而发券、加积分、打印小票这些**核心且不可丢**的走 RabbitMQ（第 19 课）。
+> 项目里的用法：`OrderPayServiceImpl` 在事务提交后，用 `@Async("notifyExecutor")` 发送"积分到账"站内消息（非核心可丢）；而发券、加积分这些**核心且不可丢**的走 RabbitMQ（第 19 课；原来的"打印小票"队列无消费者，当前项目已移除）。
 
 ### 3. `@Async` vs RabbitMQ vs 分布式调度：一张表选型
 
@@ -11223,7 +11226,7 @@ curl http://localhost:8000/health
 
 # 3. 注册 -> 登录 -> 下单 -> 推荐 -> 客服问答（完整链路）
 curl -X POST http://localhost:8080/api/auth/register -H "Content-Type: application/json" \
-  -d '{"phone":"13800000001","name":"小甜","password":"123456"}'
+  -d '{"phone":"13800000001","name":"小甜","password":"12345678"}'
 TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login -H "Content-Type: application/json" \
   -d '{"phone":"13800000001","password":"123456"}' | python -c "import sys,json;print(json.load(sys.stdin)['data']['token'])")
 curl http://localhost:8080/api/drinks
@@ -12570,7 +12573,7 @@ const rules = {
   ],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
-    { min: 6, max: 32, message: '密码长度需在 6~32 位之间', trigger: 'blur' },
+    { min: 8, max: 32, message: '密码长度需在 8~32 位之间', trigger: 'blur' },
   ],
 }
 
@@ -12624,7 +12627,7 @@ async function onSubmit() {
         </el-form-item>
 
         <el-form-item label="密码" prop="password">
-          <el-input v-model="form.password" type="password" show-password placeholder="6~32 位密码" @keyup.enter="onSubmit" />
+          <el-input v-model="form.password" type="password" show-password placeholder="8~32 位密码" @keyup.enter="onSubmit" />
         </el-form-item>
 
         <el-button type="primary" class="submit-btn" :loading="loading" native-type="submit">
@@ -13228,11 +13231,13 @@ public ThreadPoolTaskExecutor streamingExecutor() {
     executor.setMaxPoolSize(16);
     executor.setQueueCapacity(50);
     executor.setThreadNamePrefix("sse-stream-");
-    executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+    executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy()); // 队列满时拒绝，Controller 捕获后返回 503
     executor.initialize();
     return executor;
 }
 ```
+
+> 注（2026-12-31）：当前项目 `streamingExecutor` 已改为 `AbortPolicy`，`AiChatController` 捕获 `TaskRejectedException` 返回 503 JSON，避免 `CallerRunsPolicy` 在 Tomcat 请求线程里执行流式转发造成阻塞。
 
 > **为什么不直接用 `RestTemplate` 转发流？** `RestTemplate` 默认会等整个响应体读完再反序列化，不适合逐块转发。可以用 JDK 内置 `HttpClient` + `BodyHandlers.ofLines()`（本课）、Spring `WebClient`（需要 `spring-boot-starter-webflux`，响应式流 `Flux<ServerSentEvent>`）或 `RestClient`（Spring 6.1+ 的 `exchange` 流式读取）。另外可以加 `spring.mvc.async.request-timeout: 120000` 放宽 MVC 异步请求超时。
 >
@@ -20246,6 +20251,8 @@ INSERT INTO members (phone, name, password_hash, role) VALUES
 | **测试** | Python **69** 个（新增 usage 解析、Alias/蓝绿命名、Token 估算、KB 版本联动、评估基线/缓存、门禁配置/摘要、坏例导出、护栏评估、流式/Judge 解析、TraceId、旧集合前缀）；Java **48** 个（12 个测试类：4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库、TraceIdFilter、Outbox、SchedulerLock） |
 
 **实测结果（2026-12-20，Docker 全栈 + 真实 OpenCode Go）**：
+
+> 注：以下为 2026-12-20 的历史实测快照；2026-12-31 修复批次后测试数已变为 Python 104 / Java 100（23 个测试类），详见 `milktea-planet/README.md` 文末。
 
 - 构建：后端 `mvn package` ✅、前端 `npm run build` ✅（Vite 6，无体积告警）、`docker compose config -q` ✅；Python 69/69、Java 48/48。
 - 登录锁定：连续 5 次 401，第 6 次 429；清理后恢复 401。登出黑名单：旧 Token 401，另一 Token 200。

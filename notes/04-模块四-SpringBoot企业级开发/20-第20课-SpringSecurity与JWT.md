@@ -563,7 +563,7 @@ public class DrinkAdminServiceImpl implements DrinkAdminService {
 # 1. 注册
 curl -X POST http://localhost:8080/api/auth/register \
   -H "Content-Type: application/json" \
-  -d '{"phone":"13800000001","name":"小甜","password":"123456"}'
+  -d '{"phone":"13800000001","name":"小甜","password":"12345678"}'
 
 # 2. 登录拿 token
 TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \

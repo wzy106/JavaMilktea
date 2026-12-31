@@ -407,7 +407,7 @@ curl http://localhost:8000/health
 
 # 3. 注册 -> 登录 -> 下单 -> 推荐 -> 客服问答（完整链路）
 curl -X POST http://localhost:8080/api/auth/register -H "Content-Type: application/json" \
-  -d '{"phone":"13800000001","name":"小甜","password":"123456"}'
+  -d '{"phone":"13800000001","name":"小甜","password":"12345678"}'
 TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login -H "Content-Type: application/json" \
   -d '{"phone":"13800000001","password":"123456"}' | python -c "import sys,json;print(json.load(sys.stdin)['data']['token'])")
 curl http://localhost:8080/api/drinks

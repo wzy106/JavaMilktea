@@ -119,6 +119,7 @@ public class RabbitConfig {
     public static final String ORDER_EXCHANGE = "milktea.order.exchange";
     public static final String COUPON_QUEUE = "milktea.coupon.queue";
     public static final String POINTS_QUEUE = "milktea.points.queue";
+    // 注：当前项目已移除打印小票队列（无消费者导致消息堆积）；下面保留 PRINT_QUEUE 仅作教学示例
     public static final String PRINT_QUEUE = "milktea.print.queue";
     public static final String ORDER_PAID_ROUTING_KEY = "order.paid";
 
@@ -356,6 +357,8 @@ public class CouponConsumer {
 
 **打印小票消费者**（`@RabbitListener(queues = PRINT_QUEUE)`）和**积分消费者**（`POINTS_QUEUE`）结构相同：积分消费者在事务里给 `members.points` 加积分并记录积分流水；打印消费者模拟调用打印机 SDK（失败抛异常进死信）。
 
+> 注（2026-12-31）：当前项目已移除 `milktea.print.queue` 及绑定（无消费者），上段打印消费者仅作教学示例；积分/优惠券消费者已改为同事务内用 DB 唯一索引保证幂等，不再把 Redis 去重放在关键路径。
+
 > **`CouponService.issuePaidOrderCoupon` 的示意实现**（体会"数据库唯一索引兜底幂等"）：
 >
 > ```java
@@ -454,7 +457,7 @@ public class RabbitConfirmCallback implements RabbitTemplate.ConfirmCallback, Ra
 | 消息发送了但消费者没收到 | routing key 不匹配 binding；交换机类型不对；消息进了别的队列 | 看管理后台 Exchange 的 Bindings 和 Queue 消息数；开 `spring.rabbitmq.template.mandatory=true` + returns 日志 |
 | 消息是乱码二进制 / 消费者反序列化失败 | 用了默认 `SimpleMessageConverter` 的 Java 序列化，或生产/消费端 JSON 字段不一致 | 两边都配 `Jackson2JsonMessageConverter` Bean；DTO 有默认构造 + getter/setter；字段名对齐 |
 | 消费者启动报 `PRECONDITION_FAILED - inequivalent arg for queue` | 队列已存在，但新声明的属性（durable/参数）与旧队列不一致 | 删除重建队列（改名为 v2 更安全，不丢线上数据的话先用新队列名） |
-| 消息重复消费 | ACK 丢失/消费者超时导致重投 | 消费端幂等（Redis 去重 + 唯一索引） |
+| 消息重复消费 | ACK 丢失/消费者超时导致重投 | 消费端幂等（DB 唯一索引 + 与业务写同事务；旧示例的 Redis 去重易因异常丢消息，已移除） |
 | 消费失败无限重试刷屏 | 默认/手动处理不当导致 requeue=true 死循环 | 手动 ACK + `basicNack(requeue=false)` 进死信；加最大重试次数 |
 | 自动 ACK 下消费者宕机丢消息 | 默认 acknowledge-mode=auto：方法返回即确认 | `acknowledge-mode=manual` + 成功后 basicAck |
 | 事务里发消息但消费者查不到数据 | 事务还没提交消息就发出去了 | 事务提交后发（afterCommit / 本地消息表） |
