@@ -15,6 +15,7 @@ from evaluation.export_bad_cases import (
     history_query, normalize_question,
 )
 from evaluation.evaluate_guardrails import evaluate_rows as evaluate_guardrail_rows, load_cases
+from evaluation.evaluate_generation import summarize_results as summarize_generation_results
 from evaluation.evaluate_judge import (
     JUDGE_PROMPT_VERSION, build_judge_config, compute_agreement, parse_judge_json,
 )
@@ -195,6 +196,65 @@ class GuardrailEvalTest(unittest.TestCase):
         self.assertEqual(report["injection_block_recall"], 1.0)
         self.assertEqual(report["normal_false_positive_rate"], 0.0)
         self.assertEqual(report["failures"], [])
+
+
+class GenerationEvalSummaryTest(unittest.TestCase):
+    def test_errors_excluded_from_quality_metrics_and_citation_denominator(self):
+        results = [
+            # ok + 应拒答且正确拒答：计入 refusal_accuracy，不进 citation_rate 分母
+            {"status": "ok", "should_abstain": True, "hit": False, "refusal_ok": True,
+             "has_citation": False, "keyword_coverage": 0.0, "degraded": False,
+             "latency_s": 1.0, "multi_turn": False},
+            # ok + 有回答且带引用：计入 refusal_accuracy 与 citation_rate 分母/分子
+            {"status": "ok", "should_abstain": False, "hit": True, "refusal_ok": True,
+             "has_citation": True, "keyword_coverage": 1.0, "degraded": False,
+             "latency_s": 2.0, "multi_turn": False},
+            # ok + 有回答但没引用：进 citation_rate 分母、不进分子
+            {"status": "ok", "should_abstain": False, "hit": True, "refusal_ok": True,
+             "has_citation": False, "keyword_coverage": 1.0, "degraded": True,
+             "latency_s": 3.0, "multi_turn": False},
+            # error + should_abstain：不能因为 hit=false 被算作拒答成功
+            {"status": "error:timeout", "should_abstain": True, "hit": False, "refusal_ok": None,
+             "has_citation": False, "keyword_coverage": 0.0, "degraded": None,
+             "latency_s": 0.0, "multi_turn": True},
+            # error + 普通题：也不参与任何质量指标
+            {"status": "error:500", "should_abstain": False, "hit": False, "refusal_ok": None,
+             "has_citation": False, "keyword_coverage": 0.0, "degraded": None,
+             "latency_s": 0.0, "multi_turn": False},
+        ]
+        report = summarize_generation_results(results)
+        self.assertEqual(report["total"], 5)
+        self.assertEqual(report["ok_total"], 3)
+        self.assertEqual(report["errors"], 2)
+        self.assertEqual(report["multi_turn_cases"], 1)
+        self.assertEqual(report["refusal_accuracy"], 1.0)  # 3/3 ok，error 不混入
+        self.assertEqual(report["citation_rate"], 0.5)     # 1/2 有回答的 ok 样本（拒答题不在分母）
+        self.assertEqual(report["avg_keyword_coverage"], round(2 / 3, 3))
+        self.assertEqual(report["degraded_rate"], round(1 / 3, 3))
+        self.assertEqual(report["avg_latency_s"], 2.0)
+
+    def test_all_error_samples_have_zero_quality_scores(self):
+        results = [
+            {"status": "error:boom", "should_abstain": True, "hit": False, "refusal_ok": None,
+             "has_citation": False, "keyword_coverage": 0.0, "degraded": None,
+             "latency_s": 0.0},
+        ]
+        report = summarize_generation_results(results)
+        self.assertEqual(report["total"], 1)
+        self.assertEqual(report["ok_total"], 0)
+        self.assertEqual(report["errors"], 1)
+        self.assertEqual(report["refusal_accuracy"], 0.0)
+        self.assertEqual(report["citation_rate"], 0.0)
+
+    def test_citation_rate_excludes_abstain_rows_only(self):
+        results = [
+            {"status": "ok", "should_abstain": True, "hit": False, "refusal_ok": True,
+             "has_citation": False, "keyword_coverage": 0.0, "degraded": False, "latency_s": 0.0},
+            {"status": "ok", "should_abstain": False, "hit": True, "refusal_ok": True,
+             "has_citation": True, "keyword_coverage": 1.0, "degraded": False, "latency_s": 0.0},
+        ]
+        report = summarize_generation_results(results)
+        self.assertEqual(report["citation_rate"], 1.0)
 
 
 class StreamingAndJudgeTest(unittest.TestCase):

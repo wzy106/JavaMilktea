@@ -53,7 +53,8 @@ public class AsyncConfig {
         executor.setMaxPoolSize(16);
         executor.setQueueCapacity(50);
         executor.setThreadNamePrefix("sse-stream-");
-        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        // 池满时直接拒绝（TaskRejectedException），由 Controller 转 503，避免回退到 Tomcat 请求线程阻塞容器
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(20);
         propagateMdc(executor);

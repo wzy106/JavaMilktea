@@ -20,7 +20,6 @@ public class RabbitConfig {
 
     public static final String COUPON_QUEUE = "milktea.coupon.queue";
     public static final String POINTS_QUEUE = "milktea.points.queue";
-    public static final String PRINT_QUEUE = "milktea.print.queue";
 
     public static final String ORDER_DLX = "milktea.order.dlx";
     public static final String ORDER_DLQ = "milktea.order.dlq";
@@ -52,14 +51,6 @@ public class RabbitConfig {
     }
 
     @Bean
-    public Queue printQueue() {
-        return QueueBuilder.durable(PRINT_QUEUE)
-                .deadLetterExchange(ORDER_DLX)
-                .deadLetterRoutingKey("dlq.print")
-                .build();
-    }
-
-    @Bean
     public Binding couponBinding() {
         return BindingBuilder.bind(couponQueue()).to(orderExchange()).with(ORDER_PAID_ROUTING_KEY);
     }
@@ -67,11 +58,6 @@ public class RabbitConfig {
     @Bean
     public Binding pointsBinding() {
         return BindingBuilder.bind(pointsQueue()).to(orderExchange()).with(ORDER_PAID_ROUTING_KEY);
-    }
-
-    @Bean
-    public Binding printBinding() {
-        return BindingBuilder.bind(printQueue()).to(orderExchange()).with(ORDER_PAID_ROUTING_KEY);
     }
 
     @Bean
@@ -92,10 +78,5 @@ public class RabbitConfig {
     @Bean
     public Binding pointsDlqBinding() {
         return BindingBuilder.bind(orderDlq()).to(orderDlx()).with("dlq.points");
-    }
-
-    @Bean
-    public Binding printDlqBinding() {
-        return BindingBuilder.bind(orderDlq()).to(orderDlx()).with("dlq.print");
     }
 }

@@ -17,6 +17,7 @@ spring:
     redis:
       host: ${SPRING_DATA_REDIS_HOST:localhost}
       port: ${SPRING_DATA_REDIS_PORT:6379}
+      password: ${SPRING_DATA_REDIS_PASSWORD:}
       timeout: 3s
       lettuce:
         pool:
@@ -71,6 +72,7 @@ outbox:
   retry-base-seconds: 5    # 指数退避基数：5,10,20,40,80... 上限 300 秒
   relay-interval-ms: 5000  # 中继扫描间隔（毫秒）
   relay-batch-size: 20     # 单轮最多处理条数
+  confirm-timeout-ms: 5000 # 发布确认等待超时（毫秒）；超时按投递失败重试
 
 management:
   endpoints:

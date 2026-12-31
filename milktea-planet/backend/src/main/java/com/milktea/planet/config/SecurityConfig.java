@@ -83,7 +83,8 @@ public class SecurityConfig {
 
     @Bean
     public PasswordEncoder passwordEncoder() {
-        return new BCryptPasswordEncoder();
+        // cost=12（默认 10）：新注册密码哈希更抗离线暴力破解；历史 cost=10 哈希仍可正常校验
+        return new BCryptPasswordEncoder(12);
     }
 
     @Bean

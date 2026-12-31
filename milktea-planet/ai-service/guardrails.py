@@ -63,14 +63,22 @@ def redact_pii(text: str) -> str:
     return text
 
 
-def sanitize_model_output(text: str) -> str:
-    """模型输出的兜底清理（前端仍有 DOM 消毒；脚本/事件属性剥离）。"""
+def sanitize_model_output(text: str, *, strip: bool = True) -> str:
+    """模型输出的兜底清理（前端仍有 DOM 消毒；脚本/事件属性剥离）。
+
+    strip=False 用于流式逐块清理：保留首尾空白/换行，避免逐块 strip 把词间空格或换行吃掉。
+    """
     text = text or ""
     text = re.sub(r"(?is)<\s*(script|iframe|object|embed|form|style)\b.*?>.*?<\s*/\s*\1\s*>", "", text)
     text = re.sub(r"(?is)<\s*(script|iframe|object|embed|form|style)\b[^>]*/>", "", text)
     text = re.sub(r"(?i)\son\w+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", "", text)
     text = re.sub(r"(?i)javascript\s*:", "", text)
-    return text.strip()
+    return text.strip() if strip else text
+
+
+def sanitize_stream_delta(text: str) -> str:
+    """流式 delta 清理：与 sanitize_model_output 同规则，但保留空白/换行。"""
+    return sanitize_model_output(text, strip=False)
 
 
 def strip_invalid_citations(answer: str, contexts: list[dict]) -> str:

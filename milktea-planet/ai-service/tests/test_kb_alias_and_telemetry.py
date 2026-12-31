@@ -1,11 +1,22 @@
 import json
+import sys
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 
+import ingest as ingest_module
 from ai_service import AiRuntime
-from ingest import kb_collection_prefix, physical_collection_name
+from ingest import (
+    find_prunable_collections,
+    kb_collection_prefix,
+    main as ingest_main,
+    physical_collection_name,
+    prune_old_collections,
+    switch_alias_to,
+    validate_ingest_counts,
+)
 from telemetry import (
     AI_LLM_USAGE_ESTIMATED,
     estimate_tokens,
@@ -21,6 +32,8 @@ def make_fake_qdrant():
         "dimensions": {"milktea_kb_v1": 1024},
         "created": [],
         "alias_requests": [],
+        "deleted": [],
+        "sample_payload": {},
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -44,6 +57,11 @@ def make_fake_qdrant():
                     a = action["create_alias"]
                     state["aliases"][a["alias_name"]] = a["collection_name"]
             return httpx.Response(200, json={"result": True})
+        if method == "POST" and path.endswith("/points/scroll"):
+            name = path.split("/")[2]
+            payload = state["sample_payload"].get(name, {"embedding_mode": "real"})
+            points = [{"id": "p1", "payload": payload}] if name in state["collections"] else []
+            return httpx.Response(200, json={"result": {"points": points}})
         if method == "GET" and path.startswith("/collections/"):
             name = path.split("/")[2]
             if name not in state["collections"]:
@@ -55,6 +73,7 @@ def make_fake_qdrant():
         if method == "DELETE" and path.startswith("/collections/") and path.count("/") == 2:
             name = path.split("/")[2]
             state["collections"].pop(name, None)
+            state["deleted"].append(name)
             return httpx.Response(200, json={"result": True})
         if method == "PUT" and path.startswith("/collections/") and path.count("/") == 2:
             name = path.split("/")[2]
@@ -168,6 +187,143 @@ class QdrantAliasTest(unittest.IsolatedAsyncioTestCase):
 
         await self.store.upsert([{"id": "p1", "vector": [0.1, 0.2], "payload": {}}])
         self.assertEqual(self.state["collections"]["milktea_kb_v1"], 7)
+
+
+class IngestSafetyTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.state, self.http = make_fake_qdrant()
+
+    async def asyncTearDown(self):
+        await self.http.aclose()
+
+    def patch_store(self):
+        def factory(*args, **kwargs):
+            collection = kwargs.get("collection") or (args[0] if args else "milktea_kb_current")
+            return QdrantVectorStore(collection=collection, http_client=self.http)
+        return patch("ingest.QdrantVectorStore", new=factory)
+
+    async def test_physical_name_cannot_equal_alias(self):
+        with self.assertRaises(ValueError):
+            physical_collection_name("milktea_kb_current", "current")
+        self.assertEqual(physical_collection_name("milktea_kb_current", "v2"), "milktea_kb_v2")
+
+    async def test_switch_alias_rejects_same_name_target(self):
+        with self.assertRaises(ValueError):
+            await switch_alias_to("milktea_kb_current", "milktea_kb_current")
+
+    async def test_switch_alias_refuses_to_delete_alias_named_physical_collection(self):
+        self.state["collections"] = {"milktea_kb_current": 5, "milktea_kb_v2": 6}
+        self.state["aliases"] = {}
+        with self.patch_store():
+            with self.assertRaises(RuntimeError) as ctx:
+                await switch_alias_to("milktea_kb_current", "milktea_kb_v2")
+        self.assertIn("手工", str(ctx.exception))
+        self.assertIn("milktea_kb_current", self.state["collections"])
+        self.assertEqual(self.state["deleted"], [])
+        self.assertEqual(self.state["aliases"], {})
+
+    async def test_switch_alias_happy_path(self):
+        self.state["collections"]["milktea_kb_v2"] = 6
+        with self.patch_store():
+            await switch_alias_to("milktea_kb_current", "milktea_kb_v2")
+        self.assertEqual(self.state["aliases"]["milktea_kb_current"], "milktea_kb_v2")
+        self.assertEqual(self.state["deleted"], [])
+
+    async def test_switch_alias_refuses_fake_embedding_target(self):
+        self.state["collections"]["milktea_kb_v2"] = 6
+        self.state["sample_payload"]["milktea_kb_v2"] = {"embedding_mode": "fake"}
+        with self.patch_store():
+            with self.assertRaises(RuntimeError):
+                await switch_alias_to("milktea_kb_current", "milktea_kb_v2")
+        self.assertEqual(self.state["aliases"]["milktea_kb_current"], "milktea_kb_v1")
+
+    async def test_prune_only_matches_version_prefix_and_requires_confirmation(self):
+        self.state["collections"].update({
+            "milktea_kb_v2": 6, "milktea_kb_v3": 6,
+            "milktea_kb_ops": 1, "milktea_kb_v1_backup": 2,
+            "milktea_kb_current": 0,
+        })
+        self.state["aliases"]["milktea_kb_current"] = "milktea_kb_v3"
+        with self.patch_store():
+            candidates = await find_prunable_collections("milktea_kb_current", keep="milktea_kb_v3")
+            self.assertEqual(candidates, ["milktea_kb_v1", "milktea_kb_v2"])
+
+            removed = await prune_old_collections("milktea_kb_current", keep="milktea_kb_v3",
+                                                   confirm=False)
+            self.assertEqual(removed, [])
+            self.assertEqual(self.state["deleted"], [])
+            self.assertIn("milktea_kb_v1", self.state["collections"])
+
+            removed = await prune_old_collections("milktea_kb_current", keep="milktea_kb_v3",
+                                                   confirm=True)
+        self.assertEqual(removed, ["milktea_kb_v1", "milktea_kb_v2"])
+        self.assertEqual(self.state["deleted"], ["milktea_kb_v1", "milktea_kb_v2"])
+        for kept in ("milktea_kb_v3", "milktea_kb_ops", "milktea_kb_v1_backup", "milktea_kb_current"):
+            self.assertIn(kept, self.state["collections"])
+
+    async def test_prune_refuses_fake_target(self):
+        self.state["collections"].update({"milktea_kb_v2": 6, "milktea_kb_v3": 6})
+        self.state["aliases"]["milktea_kb_current"] = "milktea_kb_v3"
+        self.state["sample_payload"]["milktea_kb_v3"] = {"embedding_mode": "fake"}
+        with self.patch_store():
+            with self.assertRaises(RuntimeError):
+                await prune_old_collections("milktea_kb_current", keep="milktea_kb_v3", confirm=True)
+        self.assertEqual(self.state["deleted"], [])
+
+    async def test_cli_prune_old_requires_yes(self):
+        self.state["collections"].update({"milktea_kb_v2": 6, "milktea_kb_v3": 6})
+        self.state["aliases"]["milktea_kb_current"] = "milktea_kb_v1"
+        with self.patch_store(), patch.object(
+                sys, "argv", ["ingest.py", "--switch", "v3", "--prune-old"]):
+            await ingest_main()
+        self.assertEqual(self.state["aliases"]["milktea_kb_current"], "milktea_kb_v3")
+        self.assertEqual(self.state["deleted"], [], "未加 --yes 时 --prune-old 只预览不删除")
+        self.assertIn("milktea_kb_v1", self.state["collections"])
+        self.assertIn("milktea_kb_v2", self.state["collections"])
+
+        with self.patch_store(), patch.object(
+                sys, "argv", ["ingest.py", "--switch", "v3", "--prune-old", "--yes"]):
+            await ingest_main()
+        self.assertEqual(self.state["deleted"], ["milktea_kb_v1", "milktea_kb_v2"])
+        self.assertIn("milktea_kb_v3", self.state["collections"])
+
+    async def test_validate_ingest_counts_uses_this_run_total(self):
+        with self.assertRaises(RuntimeError):
+            validate_ingest_counts(0, 0, "milktea_kb_v2")
+        with self.assertRaises(RuntimeError):
+            validate_ingest_counts(6, 5, "milktea_kb_v2")
+        validate_ingest_counts(6, 6, "milktea_kb_v2")
+        validate_ingest_counts(6, 20, "milktea_kb_v2")  # 集合含旧数据时允许 count > total
+
+    async def test_main_rejects_collection_equal_alias(self):
+        with patch.object(sys, "argv",
+                          ["ingest.py", "--collection", "milktea_kb_current"]), \
+             self.patch_store():
+            with self.assertRaises(SystemExit):
+                await ingest_main()
+        self.assertEqual(self.state["alias_requests"], [])
+
+    async def test_main_fake_embedding_never_switches_alias(self):
+        class FakeEmbedder:
+            def __init__(self, *args, **kwargs):
+                self.config = SimpleNamespace(enabled=False, model="fake-embed", dimension=1024)
+
+            async def embed(self, texts):
+                return [[0.1] * 1024 for _ in texts]
+
+            async def aclose(self):
+                pass
+
+        docs = [{"id": "KB001", "title": "会员积分", "content": "会员每消费 1 元积 1 分。", "tags": []}]
+        with patch.object(sys, "argv", ["ingest.py", "--version", "v9"]), \
+             patch.object(ingest_module, "KNOWLEDGE_BASE", docs), \
+             patch("ingest.EmbeddingClient", new=FakeEmbedder), \
+             self.patch_store():
+            with self.assertRaises(RuntimeError):
+                await ingest_main()
+        self.assertIn("milktea_kb_v9", self.state["collections"])
+        self.assertEqual(self.state["aliases"]["milktea_kb_current"], "milktea_kb_v1")
+        self.assertEqual(self.state["alias_requests"], [])
 
 
 class TelemetryEstimateTest(unittest.TestCase):

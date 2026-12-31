@@ -34,10 +34,7 @@ public class RagStreamClient {
     private static final Logger log = LoggerFactory.getLogger(RagStreamClient.class);
     private static final String DONE = "[DONE]";
 
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(2))
-            .version(HttpClient.Version.HTTP_1_1)
-            .build();
+    private final HttpClient httpClient;
 
     private final AiServiceProperties properties;
     private final ObjectMapper objectMapper;
@@ -48,10 +45,24 @@ public class RagStreamClient {
                            ObjectMapper objectMapper,
                            ChatHistoryService chatHistoryService,
                            AiMetrics aiMetrics) {
+        this(properties, objectMapper, chatHistoryService, aiMetrics,
+                HttpClient.newBuilder()
+                        .connectTimeout(Duration.ofSeconds(2))
+                        .version(HttpClient.Version.HTTP_1_1)
+                        .build());
+    }
+
+    /** 包级可见构造器：便于单元测试注入自定义 HttpClient */
+    RagStreamClient(AiServiceProperties properties,
+                    ObjectMapper objectMapper,
+                    ChatHistoryService chatHistoryService,
+                    AiMetrics aiMetrics,
+                    HttpClient httpClient) {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.chatHistoryService = chatHistoryService;
         this.aiMetrics = aiMetrics;
+        this.httpClient = httpClient;
     }
 
     public void streamChat(Long memberId, String question, String sessionId, SseEmitter emitter) {
@@ -80,14 +91,17 @@ public class RagStreamClient {
             HttpRequest request = reqBuilder.build();
 
             HttpResponse<Stream<String>> response = httpClient.send(request, HttpResponse.BodyHandlers.ofLines());
-            if (response.statusCode() != 200) {
-                log.error("Python 流式接口返回异常状态码：{}", response.statusCode());
-                markOutcome(outcomeRecorded, "error");
-                sendError(emitter, "AI 客服暂时不可用");
-                return;
-            }
-
+            // 无论状态码是否 200，都必须在 try-with-resources 中关闭响应流，避免连接/资源泄漏
             try (Stream<String> lines = response.body()) {
+                if (response.statusCode() != 200) {
+                    log.error("Python 流式接口返回异常状态码：{}", response.statusCode());
+                    markOutcome(outcomeRecorded, "error");
+                    sendError(emitter, "AI 客服暂时不可用");
+                    return;
+                }
+                if (lines == null) {
+                    throw new IllegalStateException("RAG 流式响应体为空");
+                }
                 lines.filter(line -> line.startsWith("data:"))
                         .map(line -> line.substring(5).trim())
                         .takeWhile(payload -> !DONE.equals(payload))
@@ -100,10 +114,13 @@ public class RagStreamClient {
                             }
                         });
             }
-            emitter.complete();
             if (!outcomeRecorded.get()) {
-                // 流意外结束且未收到 done/error：仍按成功记一次（Python 未发送终止事件）
-                markOutcome(outcomeRecorded, "success");
+                // 流意外结束且未收到 done/error：不能当成成功（可能被截断），按异常通知前端
+                log.warn("RAG 流式响应未收到 done/error 事件，按异常处理");
+                markOutcome(outcomeRecorded, "error");
+                sendError(emitter, "智能客服暂时不可用，请稍后再试");
+            } else {
+                emitter.complete();
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

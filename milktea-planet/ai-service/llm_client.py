@@ -130,6 +130,26 @@ class LLMClient:
             body["stream_options"] = {"include_usage": True}
         return body
 
+    def _redact_secret(self, text: str) -> str:
+        """异常信息中不泄露 API Key。"""
+        text = str(text)
+        key = self.config.api_key
+        if key:
+            text = text.replace(key, "***")
+        return text
+
+    @staticmethod
+    def _chunk_error_message(err: Any) -> str:
+        if isinstance(err, dict):
+            msg = err.get("message") or err.get("code") or err.get("type")
+            if msg:
+                return str(msg)
+            try:
+                return json.dumps(err, ensure_ascii=False)
+            except Exception:
+                return str(err)
+        return str(err)
+
     async def _error_from_response(self, resp: httpx.Response) -> LLMError:
         try:
             await resp.aread()
@@ -148,6 +168,7 @@ class LLMClient:
                 detail = str(err["message"])[:300]
         except Exception:
             pass
+        detail = self._redact_secret(detail)
         status = resp.status_code
         return LLMError(
             f"LLM 返回 HTTP {status}: {detail}",
@@ -226,6 +247,8 @@ class LLMClient:
 
         for attempt in range(self.config.max_retries + 1):
             yielded = False
+            saw_done = False
+            finish_reason: str | None = None
             try:
                 async with self._client.stream("POST", url, headers=headers, json=body) as resp:
                     if resp.status_code != 200:
@@ -240,11 +263,18 @@ class LLMClient:
                             continue
                         payload = line[5:].strip()
                         if payload == "[DONE]":
-                            return
+                            saw_done = True
+                            break
                         try:
                             chunk = json.loads(payload)
                         except json.JSONDecodeError:
                             continue
+                        if not isinstance(chunk, dict):
+                            continue
+                        err_obj = chunk.get("error")
+                        if err_obj:
+                            msg = self._redact_secret(self._chunk_error_message(err_obj))[:300]
+                            raise LLMError(f"LLM 流式响应返回错误: {msg}", retryable=False)
                         usage = chunk.get("usage")
                         if isinstance(usage, dict) and usage_out is not None:
                             usage_out.prompt_tokens = int(
@@ -254,11 +284,24 @@ class LLMClient:
                         choices = chunk.get("choices") or []
                         if not choices:
                             continue
-                        delta = choices[0].get("delta") or {}
+                        choice = choices[0] or {}
+                        fr = choice.get("finish_reason")
+                        if fr:
+                            finish_reason = str(fr)
+                        delta = choice.get("delta") or {}
                         content = delta.get("content")
                         if content:
                             yielded = True
                             yield content
+
+                    # 流结束（收到 [DONE] 或对端 EOF）：统一校验
+                    if finish_reason is not None and finish_reason != "stop":
+                        raise LLMError(
+                            f"LLM 流式输出被截断/异常结束（finish_reason={finish_reason}）",
+                            retryable=False,
+                        )
+                    if not saw_done:
+                        raise LLMError("LLM 流式响应异常结束：缺少 [DONE] 标记", retryable=False)
                     return
             except LLMError:
                 raise

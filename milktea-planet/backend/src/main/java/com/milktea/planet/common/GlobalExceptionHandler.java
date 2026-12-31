@@ -75,7 +75,7 @@ public class GlobalExceptionHandler {
             case 409 -> HttpStatus.CONFLICT;
             case 429 -> HttpStatus.TOO_MANY_REQUESTS;
             case 500 -> HttpStatus.INTERNAL_SERVER_ERROR;
-            case 5030 -> HttpStatus.SERVICE_UNAVAILABLE;
+            case 503, 5030 -> HttpStatus.SERVICE_UNAVAILABLE;
             default -> HttpStatus.BAD_REQUEST;
         };
         return ResponseEntity.status(status).body(Result.error(e.getCode(), e.getMessage()));

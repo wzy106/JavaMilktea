@@ -9,6 +9,7 @@ public enum ErrorCode {
     NOT_FOUND(404, "资源不存在"),
     CONFLICT(409, "资源状态冲突"),
     TOO_MANY_REQUESTS(429, "请求过于频繁，请稍后再试"),
+    SERVICE_UNAVAILABLE(503, "服务暂时不可用，请稍后再试"),
     INSUFFICIENT_STOCK(4001, "库存不足"),
     ORDER_STATUS_INVALID(4002, "订单状态不允许该操作"),
     AI_SERVICE_UNAVAILABLE(5030, "AI 服务暂时不可用，请稍后再试"),

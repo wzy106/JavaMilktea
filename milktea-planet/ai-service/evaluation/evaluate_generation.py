@@ -63,6 +63,33 @@ def _keywords(text: str) -> set[str]:
     return bits
 
 
+def summarize_results(results: list[dict]) -> dict:
+    """汇总生成评估指标（纯函数，便于单测）。
+
+    - 仅 status == "ok" 的样本参与质量指标；error 样本单独计入 total/errors
+    - refusal_accuracy 分母为 ok 样本数（error 不再被算作拒答成功）
+    - citation_rate 分母仅含 ok 且非拒答（should_abstain 为假）的样本
+    """
+    ok_rows = [r for r in results if r.get("status") == "ok"]
+    answered_rows = [r for r in ok_rows if not r.get("should_abstain")]
+    return {
+        "total": len(results),
+        "ok_total": len(ok_rows),
+        "multi_turn_cases": sum(1 for r in results if r.get("multi_turn")),
+        "errors": len(results) - len(ok_rows),
+        "refusal_accuracy": round(
+            sum(1 for r in ok_rows if r.get("refusal_ok")) / max(1, len(ok_rows)), 3),
+        "citation_rate": round(
+            sum(1 for r in answered_rows if r.get("has_citation")) / max(1, len(answered_rows)), 3),
+        "avg_keyword_coverage": round(
+            sum(r.get("keyword_coverage", 0.0) for r in ok_rows) / max(1, len(ok_rows)), 3),
+        "degraded_rate": round(
+            sum(1 for r in ok_rows if r.get("degraded")) / max(1, len(ok_rows)), 3),
+        "avg_latency_s": round(
+            sum(r.get("latency_s", 0.0) for r in ok_rows) / max(1, len(ok_rows)), 2),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default="http://localhost:8000")
@@ -107,7 +134,9 @@ def main() -> int:
         answer = data.get("answer") or ""
         hit = bool(data.get("hit"))
         should_abstain = bool(row.get("should_abstain"))
-        refusal_ok = (not hit) if should_abstain else hit
+        is_ok = status == "ok"
+        # 请求失败的样本不参与拒答判定（否则 error + should_abstain 会被误算为拒答成功）
+        refusal_ok = ((not hit) if should_abstain else hit) if is_ok else None
         has_citation = bool(re.search(r"\[\d+\]", answer))
         ref = row.get("reference_answer", "")
         kw = _keywords(ref)
@@ -121,18 +150,8 @@ def main() -> int:
             "latency_s": elapsed, "answer_preview": answer[:120],
         })
 
-    ok_rows = [r for r in results if r["status"] == "ok"]
-    report = {
-        "total": len(results),
-        "multi_turn_cases": sum(1 for r in results if r.get("multi_turn")),
-        "errors": len(results) - len(ok_rows),
-        "refusal_accuracy": round(sum(1 for r in results if r["refusal_ok"]) / max(1, len(results)), 3),
-        "citation_rate": round(sum(1 for r in ok_rows if r["has_citation"]) / max(1, len(ok_rows)), 3),
-        "avg_keyword_coverage": round(sum(r["keyword_coverage"] for r in ok_rows) / max(1, len(ok_rows)), 3),
-        "degraded_rate": round(sum(1 for r in ok_rows if r["degraded"]) / max(1, len(ok_rows)), 3),
-        "avg_latency_s": round(sum(r["latency_s"] for r in ok_rows) / max(1, len(ok_rows)), 2),
-        "results": results,
-    }
+    report = summarize_results(results)
+    report["results"] = results
     text = json.dumps(report, ensure_ascii=False, indent=2)
     print(json.dumps({k: v for k, v in report.items() if k != "results"}, ensure_ascii=False, indent=2))
     for r in results:

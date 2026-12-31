@@ -14,6 +14,7 @@ import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.MediaType;
@@ -79,8 +80,10 @@ public class AiChatController {
     /**
      * SSE 流式问答。同时兼容前端传 sessionId 与 session_id（历史参数名），避免多轮会话 ID 丢失。
      * 聊天记录与 historyId 由 RagStreamClient 在收到 Python done 事件时落库并注入响应。
+     * 注意：不声明 produces，SseEmitter 会由 Spring 自动设置 text/event-stream；
+     * 这样参数校验/限流/线程池拒绝抛 BusinessException 时 GlobalExceptionHandler 才能正常返回 JSON。
      */
-    @GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @GetMapping("/chat/stream")
     public SseEmitter streamChat(@RequestParam String question,
                                  @RequestParam(required = false) String sessionId,
                                  @RequestParam(name = "session_id", required = false) String sessionIdSnake,
@@ -94,11 +97,18 @@ public class AiChatController {
             throw new BusinessException(400, "会话 ID 最多 64 个字符");
         }
         checkRateLimit(memberId);
-        response.setHeader("X-Accel-Buffering", "no");
         SseEmitter emitter = new SseEmitter(60_000L);
         String trimmedQuestion = question.trim();
-        streamingExecutor.execute(() ->
-                ragStreamClient.streamChat(memberId, trimmedQuestion, resolvedSessionId, emitter));
+        try {
+            streamingExecutor.execute(() ->
+                    ragStreamClient.streamChat(memberId, trimmedQuestion, resolvedSessionId, emitter));
+        } catch (TaskRejectedException e) {
+            log.warn("流式线程池繁忙，拒绝新任务：{}", e.getMessage());
+            throw new BusinessException(503, "AI 客服当前繁忙，请稍后再试");
+        }
+        // 正常流式路径显式声明 SSE 响应类型（异常路径不经此处，GlobalExceptionHandler 可正常写 JSON）
+        response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
+        response.setHeader("X-Accel-Buffering", "no");
         return emitter;
     }
 

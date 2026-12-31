@@ -2,7 +2,7 @@ import http from './http'
 import { getToken, clearToken } from '@/utils/token'
 
 export const recommend = (data) => http.post('/ai/recommend', data)
-export const askAi = (data) => http.post('/ai/chat', data)
+export const askAi = (data) => http.post('/ai/chat', data, { timeout: 60000 })
 export const submitFeedback = (data) => http.post('/ai/feedback', data)
 
 function makeStreamError(message, status) {
@@ -63,7 +63,7 @@ export async function askAiStream({ question, sessionId, signal, onDelta, onDone
     let finished = false
 
     const handleEvent = (rawPayload) => {
-      if (rawPayload === '[DONE]') return
+      if (finished || rawPayload === '[DONE]') return
       let payload
       try {
         payload = JSON.parse(rawPayload)
@@ -82,6 +82,16 @@ export async function askAiStream({ question, sessionId, signal, onDelta, onDone
       }
     }
 
+    // 解析一个 SSE 事件块；复用同一逻辑处理正常分块与 EOF 尾部残余
+    const processBlock = (block) => {
+      if (!block || !block.trim()) return
+      const dataLines = block
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).replace(/^ /, ''))
+      if (dataLines.length) handleEvent(dataLines.join('\n'))
+    }
+
     while (!finished) {
       const { done, value } = await reader.read()
       if (done) break
@@ -90,11 +100,18 @@ export async function askAiStream({ question, sessionId, signal, onDelta, onDone
       const blocks = buffer.split(/\r?\n\r?\n/)
       buffer = blocks.pop() || ''
       for (const block of blocks) {
-        const dataLines = block
-          .split(/\r?\n/)
-          .filter((line) => line.startsWith('data:'))
-          .map((line) => line.slice(5).replace(/^ /, ''))
-        if (dataLines.length) handleEvent(dataLines.join('\n'))
+        processBlock(block)
+        if (finished) break
+      }
+    }
+
+    if (!finished) {
+      // 流结束：flush 解码器尾部字节，并解析末尾可能没有空行分隔的最后一个事件
+      buffer += decoder.decode()
+      const blocks = buffer.split(/\r?\n\r?\n/)
+      buffer = ''
+      for (const block of blocks) {
+        processBlock(block)
         if (finished) break
       }
     }
@@ -102,7 +119,8 @@ export async function askAiStream({ question, sessionId, signal, onDelta, onDone
     if (finished) {
       await reader.cancel().catch(() => {})
     } else {
-      onDone?.(null, false)
+      // 未收到 done（含仅有 [DONE] 标记）视为流异常结束，交给上层回退非流式
+      onError?.(makeStreamError('流式响应未正常结束', 502))
     }
   } catch (e) {
     if (e.name === 'AbortError') {

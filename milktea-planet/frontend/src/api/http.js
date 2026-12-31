@@ -12,6 +12,9 @@ const STATUS_MESSAGE = {
   503: '服务暂时不可用，请稍后再试',
 }
 
+// 后端 AI 非流式链路：RestTemplate 35s / LLM 最长 30s+，前端需给足等待时间
+const AI_CHAT_TIMEOUT = 60000
+
 const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   timeout: 15000,
@@ -23,6 +26,10 @@ http.interceptors.request.use(
     const token = getToken()
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
+    }
+    // 仅对 AI 对话放宽超时，其余接口保持 15s 默认值
+    if (/\/ai\/chat(\?|$)/.test(config.url || '')) {
+      config.timeout = AI_CHAT_TIMEOUT
     }
     return config
   },

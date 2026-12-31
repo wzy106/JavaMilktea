@@ -8,6 +8,7 @@ import com.milktea.planet.dto.UpdateStockRequest;
 import com.milktea.planet.entity.Drink;
 import com.milktea.planet.exception.BusinessException;
 import com.milktea.planet.mapper.DrinkMapper;
+import com.milktea.planet.service.DrinkCacheEvictor;
 import com.milktea.planet.service.DrinkService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,18 +24,21 @@ import java.util.concurrent.ThreadLocalRandom;
 public class DrinkServiceImpl implements DrinkService {
 
     private static final Logger log = LoggerFactory.getLogger(DrinkServiceImpl.class);
-    private static final String DRINK_KEY_PREFIX = "milktea:drink:";
+    private static final String DRINK_KEY_PREFIX = DrinkCacheEvictor.DRINK_KEY_PREFIX;
     private static final Duration NORMAL_TTL = Duration.ofMinutes(30);
     private static final Duration EMPTY_TTL = Duration.ofSeconds(60);
 
     private final DrinkMapper drinkMapper;
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
+    private final DrinkCacheEvictor cacheEvictor;
 
-    public DrinkServiceImpl(DrinkMapper drinkMapper, StringRedisTemplate redis, ObjectMapper objectMapper) {
+    public DrinkServiceImpl(DrinkMapper drinkMapper, StringRedisTemplate redis,
+                            ObjectMapper objectMapper, DrinkCacheEvictor cacheEvictor) {
         this.drinkMapper = drinkMapper;
         this.redis = redis;
         this.objectMapper = objectMapper;
+        this.cacheEvictor = cacheEvictor;
     }
 
     @Override
@@ -106,11 +110,7 @@ public class DrinkServiceImpl implements DrinkService {
         if (updated == 0) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "饮品不存在：" + id);
         }
-        try {
-            redis.delete(DRINK_KEY_PREFIX + id);
-        } catch (Exception e) {
-            log.warn("删除缓存失败：{}", e.getMessage());
-        }
+        cacheEvictor.evict(id);   // 事务提交后删除缓存，避免并发回填旧库存
         return DrinkVO.from(drinkMapper.selectById(id));
     }
 }

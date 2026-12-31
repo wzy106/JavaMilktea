@@ -29,10 +29,10 @@ C:\Users\wzyls\Desktop\JavaLearn\
     ├── backend/                     # Java 21 + Spring Boot 3.3.5 + MyBatis + Redis + RabbitMQ + Security/JWT + AOP + Resilience4j + Micrometer/Prometheus
     │   ├── pom.xml, mvnw, mvnw.cmd, .mvn/wrapper/…（Maven Wrapper 3.9.9）
     │   ├── Dockerfile               # 多阶段构建（JDK 打包 → JRE 运行，COPY 到 /app/app.jar）
-    │   └── src/main/java/com/milktea/planet/…（70 个主源文件）+ src/test/…（12 个测试类 48 用例，含 OutboxServiceTest/SchedulerLockServiceTest）
+    │   └── src/main/java/com/milktea/planet/…（73 个主源文件）+ src/test/…（23 个测试类 100 用例，2026-12-31 修复批次后）
     ├── ai-service/                  # Python FastAPI + RAG/向量/评估（含 .venv，本地已装依赖）
     │   ├── ai_service.py, knowledge_base.py, llm_client.py, vector_store.py, ingest.py（蓝绿 Alias）… requirements.txt, Dockerfile
-    │   └── tests/（69 个 unittest）、evaluation/（dataset 60 条、guardrail_cases 35 条、gate_thresholds.json、baselines/、reports/、脚本）
+    │   └── tests/（104 个 unittest，2026-12-31 修复批次后）、evaluation/（dataset 60 条、guardrail_cases 35 条、gate_thresholds.json、baselines/、reports/、脚本）
     ├── scripts/                     # verify.sh（快速验证）、eval.sh（mock/real 评估：护栏+检索+生成+流式+Judge）、loadtest.js（k6）、fault_drill.py（故障演练）
     │   └── 统一 Loop 入口：verify；eval --mock 约 28s；eval --real 并发 4 + 缓存后约 13s；fault_drill 约 11.5s
     ├── frontend/                    # Vue 3 + Vite 6 + Element Plus（按需引入）+ Pinia + Vue Router + Axios
@@ -51,12 +51,12 @@ C:\Users\wzyls\Desktop\JavaLearn\
 
 - **前端**（Vue 3，SPA）：登录/注册、菜单点单（搜索/分类/下单/模拟支付）、我的订单（支付/取消）、AI 客服（SSE 流式打字机 + 参考来源 + 降级提示 + 流式失败自动回退非流式 + 👍/👎 反馈）；Element Plus 按需引入；Axios 拦截器、Pinia、路由守卫。
 - **Java 后端**（:8080）：
-  - `POST /api/auth/register|login`、`POST /api/auth/logout`（登出把 jti 写入 Redis 黑名单 `milktea:jwt:blacklist:{jti}`，TTL=剩余有效期）；登录失败 5 次锁定 15 分钟（`LoginAttemptService`）
+  - `POST /api/auth/register|login`、`POST /api/auth/logout`（登出把 jti 写入 Redis 黑名单 `milktea:jwt:blacklist:{jti}`，TTL=剩余有效期）；注册密码最短 8 位、BCrypt cost=12；登录失败 5 次锁定 15 分钟（`LoginAttemptService`，Lua 原子 INCR+条件 EXPIRE，达阈值后每次失败重置 15 分钟 TTL）
   - `GET /api/drinks`、`GET /api/drinks/{id}`（公开）；`POST /api/drinks`、`PATCH /api/drinks/{id}/stock`（仅 ADMIN）
   - `POST /api/orders`、`GET /api/orders/my`、`GET /api/orders/{id}`、`POST /api/orders/{id}/pay`、`POST /api/orders/{id}/cancel`（需登录，校验归属防 IDOR）
   - `POST /api/ai/recommend`、`POST /api/ai/chat`、`GET /api/ai/chat/stream`（SSE，兼容 `sessionId` 与 `session_id`）、`POST /api/ai/feedback`（👍/👎 反馈，幂等 upsert `ai_feedback`）
   - `@Scheduled` 每分钟取消 30 分钟未支付订单并回补库存；`@OperationLog` AOP 审计
-  - 支付成功后事务内写 `outbox_message`（事务性 Outbox：`OrderPaidPublisher` → `OutboxService`），提交后经 `notifyExecutor` 异步立即投递 RabbitMQ Topic（`milktea.order.exchange`, routing key `order.paid`），失败由 `OutboxRelayTask` 每 5s 扫描重试（指数退避、最多 5 次后 FAILED）→ `CouponConsumer` 发券、`PointsConsumer` 加积分（手动 ACK + Redis 去重 + DB 唯一索引幂等 + 死信队列）
+  - 支付成功后事务内写 `outbox_message`（事务性 Outbox：`OrderPaidPublisher` → `OutboxService`），提交后经 `notifyExecutor` 异步立即投递 RabbitMQ Topic（`milktea.order.exchange`, routing key `order.paid`）；`OutboxService` 注册 publisher confirm/returns 回调，只有 broker ack 且未退回才标 `SENT`，nack/不可路由/超时（`outbox.confirm-timeout-ms` 默认 5s）按指数退避重试（最多 5 次后 FAILED）→ `CouponConsumer`/`PointsConsumer` 调用 `OrderPaidRewardService`（`@Transactional`：流水 `insertIgnore` + 加分同事务 / 发券 `insertIgnore`），手动 ACK、DB 唯一索引幂等、异常 `nack requeue=true`（已移除无消费者的 `milktea.print.queue` 及绑定；Redis 不再作为消费去重关键路径）
   - 定时任务分布式锁：`SchedulerLockService`（Redis SET NX EX + Lua 比对释放，Redis 故障 fail-open），`OrderTimeoutTask`/`OutboxRelayTask` 已接入，多实例防重
   - 菜单详情 Redis Cache-Aside（空值防穿透、TTL 随机化；Redis 异常自动回退 DB）
   - 可观测：Actuator health + `/actuator/prometheus`（Micrometer 自定义 `milktea_ai_chat_requests_total{mode,result}`、`milktea_ai_feedback_total{rating}`）
@@ -65,7 +65,7 @@ C:\Users\wzyls\Desktop\JavaLearn\
   - `POST /api/rag/chat`、`POST /api/rag/chat/stream`（SSE）：安全护栏 → 会话历史 → 缓存 → 混合检索（qwen3-embedding-8b + Qdrant + 纯 Python BM25 → RRF → 可选 Rerank）→ Prompt(版本化) → OpenCode Go `deepseek-v4.1-flash` 真模型（流式/非流式）→ 输出清理/引用校验 → Redis 会话/缓存；流式解析 usage chunk、无 usage 时字符近似估算并打 `ai_llm_usage_estimated_total`。
   - 蓝绿知识更新：`ingest.py --version v2 [--no-switch]` 写入物理集合 `milktea_kb_v{N}` → 校验 → 原子切换 Alias `milktea_kb_current`；`--switch v1` 回滚；`--prune-old` 清理旧版本物理集合（保留当前目标）；`--status` 查看。运行时 `active_kb_version()` 优先取 Alias 目标（30s 缓存）作为缓存版本（`kb_version` 字段显示如 `milktea_kb_v1`），Alias 不可用时回退 `KB_VERSION`。
   - 检索阈值：`VECTOR_MIN_SCORE=0.40`、`BM25_MIN_SCORE=2.0`（按 36 条子集校准，扩到 60 条后仍通过）；BM25 命中分低于阈值会被过滤。
-  - 关键文件：`llm_client.py`、`prompts.py`、`embeddings.py`、`chunking.py`、`vector_store.py`、`ingest.py`、`bm25_index.py`、`fusion.py`、`query_rewrite.py`、`rerank.py`、`context_builder.py`、`retrieval.py`、`guardrails.py`、`session_store.py`、`cache.py`、`rate_limit.py`、`telemetry.py`、`trace.py`（TraceId contextvar/日志前缀/X-Trace-Id 中间件）、`evaluation/`（dataset 60 条、guardrail_cases 35 条、`evaluate_generation.py` 多轮回放、`evaluate_guardrails.py`、`evaluate_streaming.py`、`evaluate_judge.py`、`export_bad_cases.py`、`baseline.py`、`gate_config.py`、`gate_thresholds.json`、`report_summary.py`、`embedding_cache.py`、`baselines/`）、`tests/`（69 个 unittest）。
+  - 关键文件：`llm_client.py`（流式严格校验 `[DONE]`/error chunk/`finish_reason`）、`prompts.py`、`embeddings.py`、`chunking.py`、`vector_store.py`、`ingest.py`（禁止物理名==Alias、`--prune-old` 需 `--yes` 且仅匹配 `<prefix>vN`、按本次写入数校验、伪向量模式禁切 Alias）、`bm25_index.py`、`fusion.py`、`query_rewrite.py`、`rerank.py`、`context_builder.py`、`retrieval.py`、`guardrails.py`（含 `sanitize_stream_delta`）、`session_store.py`/`cache.py`/`rate_limit.py`（Redis 指数退避重连 + 内存兜底 TTL/容量上限）、`telemetry.py`、`trace.py`（TraceId contextvar/日志前缀/X-Trace-Id 中间件）、`evaluation/`（dataset 60 条、guardrail_cases 35 条、`evaluate_generation.py` 多轮回放+仅 ok 样本计质量指标、`evaluate_guardrails.py`、`evaluate_streaming.py`、`evaluate_judge.py`、`export_bad_cases.py`、`baseline.py`、`gate_config.py`、`gate_thresholds.json`、`report_summary.py`、`embedding_cache.py`、`baselines/`）、`tests/`（104 个 unittest）。
   - P1 评估资产：`evaluation/reports/` 含 retrieval/generation/guardrail/streaming/judge 报告与 `.summary.json/.md`；`baselines/` 有 retrieval/generation/guardrail 基线；`export_bad_cases.py` 导出坏例候选到 `evaluation/candidates/`（已忽略，待人工标注）。
   - 未配置 LLM Key 或调用失败 → mock 模板 + `degraded=true`；向量失败 → BM25 → 旧关键词；Rerank 未配置自动跳过。
 - **OpenCode Go 接入（已生效）**：`.env`（已 gitignore，不提交/不打印）配置 `LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1`、`LLM_MODEL=deepseek-v4.1-flash`、`LLM_SESSION_HEADER=x-opencode-session`、`LLM_USER_AGENT=milktea-planet-ai/0.7.0`、`LLM_STREAM_INCLUDE_USAGE=false`；Embedding：`qwen3-embedding-8b`、dimension 1024、`EMBEDDING_SEND_DIMENSIONS=true`（Key 留空自动复用 `LLM_API_KEY`）；LLM-as-Judge 独立评审：`JUDGE_MODEL=glm-5.3`（默认，与生成模型解耦）、`JUDGE_BASE_URL`/`JUDGE_API_KEY` 留空复用 `LLM_*`、`JUDGE_TEMPERATURE=0`、`JUDGE_MAX_TOKENS=800`；阈值/限流/`KB_VERSION`/`KB_VERSION_CACHE_TTL_SECONDS`/`BM25_MIN_SCORE` 等见 `.env`。文档：<https://opencode.ai/docs/console/go/>、模型元数据 <https://opencode.ai/zen/go/v1/models>。套餐定位 coding-agent 流量有额度/滥用监控，勿用于高并发业务。实测 OpenCode Go 流式即使不发 `stream_options` 也会返回 usage chunk，`llm_client.stream_chat` 已解析。
@@ -104,7 +104,7 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 # 或 ./.venv/Scripts/python.exe -m pip install -r requirements.txt
 ```
 
-- 后端测试：**12 个测试类 48 个用例全部通过**（`JwtUtilsTest` 3、`AiServiceClientTest` 3、`AiResilienceServiceTest` 4、`TokenBlacklistServiceTest` 4、`JwtAuthenticationFilterTest` 3、`AuthControllerTest` 3、`LoginAttemptServiceTest` 5、`FeedbackServiceTest` 5、`ChatHistoryServiceTest` 4、`TraceIdFilterTest` 3、`OutboxServiceTest` 6、`SchedulerLockServiceTest` 5）；Python 单元测试 **69 个通过**（`cd ai-service && ./.venv/Scripts/python.exe -m unittest discover -s tests`；覆盖 LLM/检索/护栏/缓存/基线/P1 评测/TraceId/旧集合前缀/Judge 独立配置与双评审一致性）。
+- 后端测试（2026-12-31 修复批次实跑）：`./mvnw test` → **23 个测试类 100 个用例全部通过**（`Tests run: 100, Failures: 0, Errors: 0, Skipped: 0`）；Python 单元测试 **104 个通过**（`cd ai-service && ./.venv/Scripts/python.exe -m unittest discover -s tests`，`Ran 104 tests in 68.4s OK`）；前端 `npm run build` 通过。旧口径（2026-12-20）：Java 48、Python 69。
 - 统一脚本：`./scripts/verify.sh`（编译/单测/前端构建/Compose 校验）；`./scripts/eval.sh --mock`（护栏+检索+生成+流式离线评估，约 28s）；`./scripts/eval.sh --real [--retrieval-only|--generation-only|--streaming-only|--guardrails-only] [--judge] [--compare-model MODEL] [--no-baseline] [--concurrency N] [--stream-limit N] [--judge-limit N]`（容器内真实评估+基线对比；60 条检索首次并发 4 约 1 分钟，缓存后约 13s）。
 - P2 运维脚本：`scripts/fault_drill.py`（停/恢复 python-ai 验证降级与恢复，约 11.5s）；`scripts/loadtest.js`（k6 browse + ai_chat，可短压测）；`ingest.py --switch <v> --prune-old`（清理旧物理集合）。
 - 评估专项命令：`evaluate_guardrails.py --gate`（35 条确定性护栏用例）；`evaluate_streaming.py --gate --limit 4`（TTFT）；`evaluate_judge.py --gate --limit 5 [--judge-model glm-5.3] [--compare-model kimi-k3]`（LLM-as-Judge 小样本，默认评审模型由 `JUDGE_MODEL` 控制，消耗真实 LLM）；`export_bad_cases.py [--all]`（导出点踩/降级/未命中坏例候选，需 MySQL 容器）。
@@ -140,7 +140,7 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 
 ### v0.7.0 增补实测（2026-12-20，真实 OpenCode Go + Qdrant + 7 容器，另验证可选观测栈）
 
-- 单元测试：Python **69/69**、Java **48/48**（12 个测试类）；后端 `mvn package`、前端 `npm run build`、`docker compose config -q` 通过。
+- 单元测试（2026-12-20 旧口径，历史记录）：Python **69/69**、Java **48/48**（12 个测试类）；后端 `mvn package`、前端 `npm run build`、`docker compose config -q` 通过。**2026-12-31 修复批次后**：Python 104/104、Java 100/100（23 个测试类）、前端构建与 `docker compose config -q` 通过（详见 `milktea-planet/README.md` 文末「2026-12-31 可靠性 / 安全修复批次」）。
 - P2 可靠性/运维：事务性 Outbox（支付事务写 outbox + 异步立即投递 + 5s 中继 + 指数退避/最大 5 次）；停 RabbitMQ 演练：支付 0.03s 返回，outbox PENDING → RabbitMQ 恢复后自动补发 SENT（retry=2），券/积分正常；Redis 分布式锁接入定时任务；阶段指标 `ai_ttft_seconds`/`ai_retrieval_duration_seconds`/`ai_llm_duration_seconds` 实测有值；Grafana 14 面板、Prometheus 8 规则加载成功；`fault_drill.py` 通过（非流式降级 2.05s、SSE error、重启恢复约 11.5s）；k6 短压测 106 请求 0 失败；`--prune-old` 实测清理 `milktea_kb_oldtest`；测试后 DB 重新导入 init.sql、Redis FLUSHDB。
 - P1 Loop 工程：门禁阈值配置化 `gate_thresholds.json` + 报告 `.summary.json/.md` 输出；护栏评估 35/35（注入拦截 1.0、正常误杀 0、PII/输出/引用 1.0）；真实流式 4 条 `done_rate=1.0、avg_ttft=3.284s、p95=7.71s、avg_total=3.485s、errors=0`；LLM-as-Judge 独立评审真实 3 条：主评审 `glm-5.3` `avg_faithfulness=4.667、relevance=5.0、clarity=5.0`，对比评审 `kimi-k3` `4.0/5.0/5.0`，9 对分数一致率 0.889、平均分差 0.222（faithfulness 一致率 0.667，q001 4 vs 2）；`export_bad_cases.py` 测试导出（点踩+降级）与去重通过；TraceId 在 Python 直连/Java 非流式/SSE 流式日志与响应头贯通；`alerts.yml` 8 条规则 `promtool check rules` 成功；`observability/SLO.md` 已添加；`eval.sh --mock` 扩展护栏+流式后约 28s 全部通过。
 - P0 Loop 工程：`scripts/verify.sh` 通过（约 88s）；`scripts/eval.sh --mock` 通过（约 24s，mock 检索 Hit=0.9434/拒答召回 1.0，mock 生成拒答准确率 0.95/引用率 0.833）；`scripts/eval.sh --real --retrieval-only` 通过（并发 4 + Embedding 缓存：首次约 24s、缓存命中约 13s；基线对比 `baseline=OK`）；基线回退/样本数不一致门禁与缓存单测通过；CI workflow 已加 Qdrant service + mock eval 步骤，并已在 GitHub Actions 实跑通过（提交 `8a71270`，run #1，约 44s）。
@@ -204,10 +204,10 @@ cd ai-service && python -m py_compile ai_service.py knowledge_base.py
 
 ## 6. 已知简化 / 可继续完善（除非用户要求，不要擅自大改）
 
-- 测试：Java 12 个测试类 48 用例（含 4xx 映射、熔断 fallback、黑名单/过滤器、登录锁定、反馈归属/幂等、聊天落库、TraceIdFilter、Outbox、SchedulerLock）；无 Controller/Service 集成测试/Testcontainers；Python 69 个单测。CI workflow 已加 Qdrant service + mock eval（含护栏/流式）步骤，并加固跨平台兼容（Node 22、mvnw/scripts CRLF 归一化、`bash` 调用脚本、Qdrant 就绪重试 30s、`workflow_dispatch`/并发取消/超时）；GitHub Actions `milktea-planet-ci #1` 已在提交 `8a71270` 上实跑通过（4 个 job 全绿，约 44s）。
+- 测试（2026-12-31 修复批次后）：Java 23 个测试类 100 用例（含 MQ 事务幂等/requeue、Outbox confirm/return、超时取消独立事务、库存缓存提交后失效、AiChatController SSE 400/429/503、LoginAttemptService Lua、RagStreamClient/AsyncConfig、ChatHistory 字节截断、BCrypt/启动告警等）；无 Controller/Service 集成测试/Testcontainers；Python 104 个单测（含流式严格校验、Redis 退避重连、ingest 安全、评估口径、recommend 白名单）。CI workflow 已钉 action SHA 并加非阻塞 npm audit/pip-audit；旧 GitHub Actions `milktea-planet-ci #1` `8a71270` 通过记录保留。
 - P0/P1/P2 已落地（部分）：`scripts/verify.sh`、`scripts/eval.sh`（mock/real 护栏+检索+生成+流式+Judge）、评估并发与 Embedding 缓存、基线回退门禁、`gate_thresholds.json` + 摘要、`export_bad_cases.py`、`evaluate_guardrails/streaming/judge.py`、`TraceIdFilter`/`trace.py`、`observability/SLO.md` + 8 条告警 + 14 面板、事务性 Outbox + 中继补偿、Redis 定时任务分布式锁（ShedLock 风格）、阶段指标 TTFT/检索/LLM、`fault_drill.py`、k6 `loadtest.js`、`ingest.py --prune-old`。
 - 后续 P2/P3 剩余：OpenTelemetry/Jaeger 与 Langfuse、Testcontainers 后端集成测试、Playwright 前端 E2E、外部 Rerank 接入与评估对比、语义缓存/Token 预算/模型路由、知识库管理后台、点踩标注后台/自动回流、K8s/HTTPS/灰度、依赖/镜像扫描与备份演练。
-- 安全：登出黑名单与登录失败锁定已实现（Redis 不可用时 fail-open）；生产 HTTPS/密钥管理（Vault/KMS）、`/actuator/prometheus` 内网收口、上传边界测试未做；compose 有默认密钥/密码（教学用，Key 在未跟踪的 `.env`）。
+- 安全：登出黑名单与登录失败锁定已实现（Redis 不可用时 fail-open）；2026-12-31 批次已做最小加固：Compose 宿主机端口仅绑 `127.0.0.1`、Redis 启用 `requirepass`（`REDIS_PASSWORD`，`.env.example` 有说明，后端 `SPRING_DATA_REDIS_PASSWORD`/Python `REDIS_URL` 同步）、RabbitMQ 账号可用 env 覆盖、默认 JWT/DB/Redis/RabbitMQ 凭据启动打印 `【安全告警】`、BCrypt cost=12、注册密码最短 8 位、Nginx 全 location 安全头 + CSP + 仅 HTTPS HSTS。仍有：默认开发凭据保留以保证本地一键启动（生产需改 `.env`）、`python-ai` 无服务间鉴权（靠 127.0.0.1 绑定缩小暴露面）、登录按 IP 限流未做；生产 HTTPS/密钥管理（Vault/KMS）、`/actuator/prometheus` 内网收口、上传边界测试未做。
 - AI 推荐接口仍是规则推荐（未接 LLM）；`chat_history` 不记录 `session_id`/缓存命中；`/api/ai/chat/stream` 已加前端非流式回退；支付事件已改用事务性 Outbox（失败由 `OutboxRelayTask` 补偿，不再仅依赖 catch 日志）。
 - AI 工程剩余：外部 Rerank 服务未接入（代码就绪，配置 `RERANK_URL` 即启用）；Ragas 未接入（已有独立模型 LLM-as-Judge 小样本 + 双评审对比 `evaluation/evaluate_judge.py`，评估集 60 条含 4 条多轮）；OpenTelemetry/Jaeger 链路追踪与 Langfuse 未接入；观测栈仅 Prometheus/Grafana（`observability` profile 验证后已停止）；坏例候选可用 `export_bad_cases.py` 导出，但人工标注/合并进 dataset 仍手工；蓝绿旧集合可用 `ingest.py --prune-old` 手动清理。后端/前端/Python 版本号仍为 0.7.0。
 - 前端：无管理员后台页、无 AI 推荐展示页、无 404 页；Element Plus 已按需引入。
@@ -241,4 +241,4 @@ curl -s -X POST http://localhost/api/auth/login -H "Content-Type: application/js
   -d '{"phone":"13800000001","password":"123456"}'
 ```
 
-登录返回的 `data.token` 为 JWT（HS384，因为默认 secret 长度 ≥ 48 字节）；后续请求带 `Authorization: Bearer <token>`。
+登录返回的 `data.token` 为 JWT（HS384，因为默认 secret 长度 ≥ 48 字节）；后续请求带 `Authorization: Bearer <token>`。默认 JWT secret/Redis 密码等仅用于本地演示，启动日志出现 `【安全告警】` 时请按 `.env.example` 覆盖为强随机值。

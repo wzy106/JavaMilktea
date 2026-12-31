@@ -141,6 +141,105 @@ class LLMClientTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(got, ["half"])
         self.assertEqual(calls["n"], 1, "已输出部分内容后不应重试")
 
+    async def test_stream_missing_done_raises_not_retryable(self):
+        calls = {"n": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls["n"] += 1
+            content = (
+                'data: {"choices":[{"delta":{"content":"你"}}]}\n\n'
+                'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+            ).encode("utf-8")
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=content)
+
+        self.make_client(handler)
+        with patch("llm_client.asyncio.sleep", new=AsyncMock()):
+            got = []
+            with self.assertRaises(LLMError) as ctx:
+                async for chunk in self.client.stream_chat([{"role": "user", "content": "hi"}]):
+                    got.append(chunk)
+
+        self.assertEqual(got, ["你"])
+        self.assertFalse(ctx.exception.retryable)
+        self.assertIn("[DONE]", str(ctx.exception))
+        self.assertEqual(calls["n"], 1)
+
+    async def test_stream_error_chunk_raises_and_redacts_key(self):
+        calls = {"n": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls["n"] += 1
+            content = (
+                'data: {"choices":[{"delta":{"content":"部分"}}]}\n\n'
+                'data: {"error":{"message":"invalid key test-key"}}\n\n'
+            ).encode("utf-8")
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=content)
+
+        self.make_client(handler)
+        with patch("llm_client.asyncio.sleep", new=AsyncMock()):
+            got = []
+            with self.assertRaises(LLMError) as ctx:
+                async for chunk in self.client.stream_chat([{"role": "user", "content": "hi"}]):
+                    got.append(chunk)
+
+        self.assertEqual(got, ["部分"])
+        self.assertFalse(ctx.exception.retryable)
+        self.assertIn("invalid key", str(ctx.exception))
+        self.assertNotIn("test-key", str(ctx.exception))
+        self.assertEqual(calls["n"], 1)
+
+    async def test_stream_finish_reason_length_raises(self):
+        calls = {"n": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls["n"] += 1
+            content = (
+                'data: {"choices":[{"delta":{"content":"被截断"}}]}\n\n'
+                'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
+                'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":3}}\n\n'
+                'data: [DONE]\n\n'
+            ).encode("utf-8")
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=content)
+
+        self.make_client(handler)
+        with patch("llm_client.asyncio.sleep", new=AsyncMock()):
+            got = []
+            with self.assertRaises(LLMError) as ctx:
+                async for chunk in self.client.stream_chat([{"role": "user", "content": "hi"}]):
+                    got.append(chunk)
+
+        self.assertEqual(got, ["被截断"])
+        self.assertFalse(ctx.exception.retryable)
+        self.assertIn("length", str(ctx.exception))
+        self.assertEqual(calls["n"], 1)
+
+    async def test_stream_finish_stop_then_usage_then_done_is_ok(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            content = (
+                'data: {"choices":[{"delta":{"content":"你"}}]}\n\n'
+                'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+                'data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2}}\n\n'
+                'data: [DONE]\n\n'
+            ).encode("utf-8")
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=content)
+
+        self.make_client(handler)
+        usage = LLMUsage()
+        chunks = [c async for c in self.client.stream_chat(
+            [{"role": "user", "content": "hi"}], usage_out=usage)]
+        self.assertEqual("".join(chunks), "你")
+        self.assertEqual((usage.prompt_tokens, usage.completion_tokens), (7, 2))
+
+    async def test_stream_error_response_redacts_api_key(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(401, json={"error": {"message": "bad key test-key"}})
+
+        self.make_client(handler)
+        with self.assertRaises(LLMError) as ctx:
+            await self.client.chat([{"role": "user", "content": "hi"}])
+        self.assertNotIn("test-key", str(ctx.exception))
+        self.assertIn("***", str(ctx.exception))
+
 
     async def test_opencode_go_session_header_and_no_stream_options(self):
         seen = {}

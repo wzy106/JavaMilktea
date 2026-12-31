@@ -17,10 +17,13 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
-from typing import AsyncIterator, Optional
+from typing import AsyncIterator, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Response
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from bm25_index import Bm25Index
@@ -29,6 +32,7 @@ from embeddings import EmbeddingClient
 from guardrails import (
     MAX_QUESTION_CHARS,
     sanitize_model_output,
+    sanitize_stream_delta,
     strip_invalid_citations,
     validate_question,
 )
@@ -157,9 +161,19 @@ MENU = [
 ]
 
 
+async def _validation_error_handler(request: Request, exc: RequestValidationError):
+    if request.url.path == "/api/ai/recommend":
+        # 推荐接口参数错误统一按 400 返回（与后端参数校验约定一致）
+        return JSONResponse(status_code=400, content=jsonable_encoder({"detail": exc.errors()}))
+    return await request_validation_exception_handler(request, exc)
+
+
+app.add_exception_handler(RequestValidationError, _validation_error_handler)
+
+
 class RecommendRequest(BaseModel):
     mood: str = Field(default="开心", description="当前心情：开心/疲惫/焦虑/想吃点甜的...")
-    preference: str = Field(default="奶茶", description="偏好的品类：奶茶/果茶/咖啡")
+    preference: Literal["奶茶", "果茶", "咖啡"] = Field(default="奶茶", description="偏好的品类：奶茶/果茶/咖啡")
     max_price_cents: Optional[int] = Field(default=None, ge=100, le=100000, description="能接受的最高单价（分）")
     member_id: Optional[int] = Field(default=None, description="会员 ID（由 Java 网关传入）")
 
@@ -358,13 +372,17 @@ async def generate_answer(question: str, contexts: list[dict], *, history: list[
             finally:
                 observe_llm(time.perf_counter() - llm_started)
             record_llm_usage(client.config.model, result.usage.prompt_tokens, result.usage.completion_tokens)
-            if result.text:
+            if result.finish_reason is not None and result.finish_reason != "stop":
+                # 截断/内容过滤等异常结束不能当作成功回答（也不允许被缓存）
+                log(f"[WARN] LLM 输出被截断/异常结束（finish_reason={result.finish_reason}），降级模板回答")
+            elif result.text:
                 log(f"[LLM] model={client.config.model} usage={result.usage.total_tokens} "
                       f"finish={result.finish_reason}")
                 answer = strip_invalid_citations(sanitize_model_output(result.text), contexts)
                 if answer:
                     return answer, False, None
-            log("[WARN] LLM 返回空内容，降级模板回答")
+            if result.finish_reason is None or result.finish_reason == "stop":
+                log("[WARN] LLM 返回空内容，降级模板回答")
         except LLMError as e:
             log(f"[WARN] LLM 调用失败，降级模板回答：status={e.status} msg={e}")
         except Exception as e:
@@ -495,114 +513,112 @@ async def rag_chat_stream(req: ChatRequest):
                     "cached": True, "kb_version": kb_version,
                 })
                 completed = True
-                return
-
-            if cache_key:
-                AI_CACHE_LOOKUPS.labels(result="miss").inc()
-
-            retrieval_started = time.perf_counter()
-            contexts, r_degraded, r_stage, route = await _retrieve_contexts(q, history, llm_sid)
-            observe_retrieval(time.perf_counter() - retrieval_started)
-            if not contexts:
-                yield _sse({
-                    "type": "done", "answer": REFUSAL_TEXT, "sources": [], "hit": False,
-                    "degraded": r_degraded, "degraded_stage": r_stage,
-                    "prompt_version": PROMPT_VERSION, "session_id": session_id,
-                    "cached": False, "kb_version": kb_version,
-                })
-                await rt.sessions.append(member_key, session_id, "user", q)
-                await rt.sessions.append(member_key, session_id, "assistant", REFUSAL_TEXT)
-                completed = True
-                return
-
-            answer_parts: list[str] = []
-            llm_parts: list[str] = []
-            llm_degraded = False
-            llm_stage: Optional[str] = None
-            client = get_llm_client()
-            if client.config.enabled:
-                prompt_messages = build_messages(q, contexts, history=history)
-                stream_usage = LLMUsage()
-                stream_started_llm = time.perf_counter()
-                first_chunk_seen = False
-                try:
-                    async for chunk in client.stream_chat(
-                            prompt_messages, session_id=llm_sid, usage_out=stream_usage):
-                        if not first_chunk_seen:
-                            first_chunk_seen = True
-                            observe_ttft(time.perf_counter() - stream_started_llm)
-                        llm_parts.append(chunk)
-                        answer_parts.append(chunk)
-                        yield _sse({"type": "delta", "content": chunk})
-                    if not answer_parts:
-                        raise LLMError("LLM 返回空流", retryable=False)
-                except LLMError as e:
-                    llm_degraded, llm_stage = True, "llm"
-                    log(f"[WARN] 流式 LLM 失败/中断：{e}")
-                    if not answer_parts:
-                        fallback = _mock_answer(contexts)
-                        answer_parts.append(fallback)
-                        for i in range(0, len(fallback), 12):
-                            yield _sse({"type": "delta", "content": fallback[i:i + 12]})
-                            await asyncio.sleep(0.02)
-                finally:
-                    observe_llm(time.perf_counter() - stream_started_llm)
-                # 流式 Token 计量：网关返回 usage 则用真实值；否则按字符近似估算并打 estimated 标记
-                if stream_usage.total_tokens > 0:
-                    record_llm_usage(client.config.model,
-                                     stream_usage.prompt_tokens, stream_usage.completion_tokens)
-                    log(f"[LLM] stream model={client.config.model} "
-                          f"usage={stream_usage.total_tokens}（来自网关 usage）")
-                elif llm_parts:
-                    prompt_tokens = estimate_tokens(
-                        "".join(str(m.get("content", "")) for m in prompt_messages))
-                    completion_tokens = estimate_tokens("".join(llm_parts))
-                    record_llm_usage(client.config.model, prompt_tokens, completion_tokens, estimated=True)
-                    log(f"[LLM] stream model={client.config.model} "
-                          f"usage≈estimated prompt={prompt_tokens} completion={completion_tokens}")
             else:
-                llm_degraded, llm_stage = True, "llm"
-                fallback = _mock_answer(contexts)
-                answer_parts.append(fallback)
-                for i in range(0, len(fallback), 12):
-                    yield _sse({"type": "delta", "content": fallback[i:i + 12]})
-                    await asyncio.sleep(0.02)
+                if cache_key:
+                    AI_CACHE_LOOKUPS.labels(result="miss").inc()
 
-            degraded = bool(r_degraded or llm_degraded)
-            stage = llm_stage or r_stage
-            if degraded:
-                AI_DEGRADED.labels(stage=stage or "unknown").inc()
+                retrieval_started = time.perf_counter()
+                contexts, r_degraded, r_stage, route = await _retrieve_contexts(q, history, llm_sid)
+                observe_retrieval(time.perf_counter() - retrieval_started)
+                if not contexts:
+                    yield _sse({
+                        "type": "done", "answer": REFUSAL_TEXT, "sources": [], "hit": False,
+                        "degraded": r_degraded, "degraded_stage": r_stage,
+                        "prompt_version": PROMPT_VERSION, "session_id": session_id,
+                        "cached": False, "kb_version": kb_version,
+                    })
+                    await rt.sessions.append(member_key, session_id, "user", q)
+                    await rt.sessions.append(member_key, session_id, "assistant", REFUSAL_TEXT)
+                    completed = True
+                else:
+                    answer_parts: list[str] = []
+                    llm_parts: list[str] = []
+                    llm_degraded = False
+                    llm_stage: Optional[str] = None
+                    client = get_llm_client()
+                    if client.config.enabled:
+                        prompt_messages = build_messages(q, contexts, history=history)
+                        stream_usage = LLMUsage()
+                        stream_started_llm = time.perf_counter()
+                        first_chunk_seen = False
+                        try:
+                            async for chunk in client.stream_chat(
+                                    prompt_messages, session_id=llm_sid, usage_out=stream_usage):
+                                if not first_chunk_seen:
+                                    first_chunk_seen = True
+                                    observe_ttft(time.perf_counter() - stream_started_llm)
+                                clean = sanitize_stream_delta(chunk)
+                                if not clean:
+                                    continue
+                                llm_parts.append(clean)
+                                answer_parts.append(clean)
+                                yield _sse({"type": "delta", "content": clean})
+                            if not answer_parts:
+                                raise LLMError("LLM 返回空流", retryable=False)
+                        except LLMError as e:
+                            llm_degraded, llm_stage = True, "llm"
+                            log(f"[WARN] 流式 LLM 失败/中断：{e}")
+                            if not answer_parts:
+                                fallback = _mock_answer(contexts)
+                                for i in range(0, len(fallback), 12):
+                                    part = fallback[i:i + 12]
+                                    answer_parts.append(part)
+                                    yield _sse({"type": "delta", "content": part})
+                                    await asyncio.sleep(0.02)
+                        finally:
+                            observe_llm(time.perf_counter() - stream_started_llm)
+                        # 流式 Token 计量：网关返回 usage 则用真实值；否则按字符近似估算并打 estimated 标记
+                        if stream_usage.total_tokens > 0:
+                            record_llm_usage(client.config.model,
+                                             stream_usage.prompt_tokens, stream_usage.completion_tokens)
+                            log(f"[LLM] stream model={client.config.model} "
+                                  f"usage={stream_usage.total_tokens}（来自网关 usage）")
+                        elif llm_parts:
+                            prompt_tokens = estimate_tokens(
+                                "".join(str(m.get("content", "")) for m in prompt_messages))
+                            completion_tokens = estimate_tokens("".join(llm_parts))
+                            record_llm_usage(client.config.model, prompt_tokens, completion_tokens, estimated=True)
+                            log(f"[LLM] stream model={client.config.model} "
+                                  f"usage≈estimated prompt={prompt_tokens} completion={completion_tokens}")
+                    else:
+                        llm_degraded, llm_stage = True, "llm"
+                        fallback = _mock_answer(contexts)
+                        for i in range(0, len(fallback), 12):
+                            part = fallback[i:i + 12]
+                            answer_parts.append(part)
+                            yield _sse({"type": "delta", "content": part})
+                            await asyncio.sleep(0.02)
 
-            final_answer = strip_invalid_citations(sanitize_model_output("".join(answer_parts)), contexts)
-            sources = _sources_from_contexts(contexts)
-            await rt.sessions.append(member_key, session_id, "user", q)
-            await rt.sessions.append(member_key, session_id, "assistant", final_answer)
-            if cache_key and not degraded and final_answer:
-                await rt.cache.set(cache_key, {"answer": final_answer, "sources": sources})
+                    degraded = bool(r_degraded or llm_degraded)
+                    stage = llm_stage or r_stage
+                    if degraded:
+                        AI_DEGRADED.labels(stage=stage or "unknown").inc()
 
-            yield _sse({
-                "type": "done", "answer": final_answer, "sources": sources, "hit": True,
-                "degraded": degraded, "degraded_stage": stage,
-                "prompt_version": PROMPT_VERSION, "session_id": session_id,
-                "cached": False, "kb_version": kb_version,
-            })
-            completed = True
+                    # 与流式 delta 保持一致：不再额外 strip 首尾空白（delta 已逐块清理）
+                    final_answer = strip_invalid_citations(
+                        sanitize_model_output("".join(answer_parts), strip=False), contexts)
+                    sources = _sources_from_contexts(contexts)
+                    await rt.sessions.append(member_key, session_id, "user", q)
+                    await rt.sessions.append(member_key, session_id, "assistant", final_answer)
+                    if cache_key and not degraded and final_answer:
+                        await rt.cache.set(cache_key, {"answer": final_answer, "sources": sources})
+
+                    yield _sse({
+                        "type": "done", "answer": final_answer, "sources": sources, "hit": True,
+                        "degraded": degraded, "degraded_stage": stage,
+                        "prompt_version": PROMPT_VERSION, "session_id": session_id,
+                        "cached": False, "kb_version": kb_version,
+                    })
+                    completed = True
         except asyncio.CancelledError:
             record_request(endpoint, "cancelled", started)
             raise
         except Exception as e:
             log(f"[ERROR] rag stream failed: {e}")
             yield _sse({"type": "error", "message": "智能客服暂时不可用，请稍后再试"})
-        finally:
-            if "completed" in locals() and completed:
-                record_request(endpoint, "ok", started)
-            elif not locals().get("_recorded", False):
-                # 未成功完成（异常/客户端断开）；在 except 分支可能已记录 cancelled
-                pass
-        # 正常或 error 分支结束后发送结束标记（CancelledError 不会走到这里）
+        # 所有非取消分支（缓存命中/拒答/正常完成/异常 error）统一发送结束标记
         yield "data: [DONE]\n\n"
-        if not completed:
-            record_request(endpoint, "error", started)
+        record_request(endpoint, "ok" if completed else "error", started)
 
     return StreamingResponse(
         event_generator(),

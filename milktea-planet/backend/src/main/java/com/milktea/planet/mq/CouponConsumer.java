@@ -1,60 +1,47 @@
 package com.milktea.planet.mq;
 
 import com.milktea.planet.config.RabbitConfig;
-import com.milktea.planet.mapper.CouponMapper;
+import com.milktea.planet.service.OrderPaidRewardService;
 import com.rabbitmq.client.Channel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.support.AmqpHeaders;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.time.Duration;
-import java.time.LocalDateTime;
 
+/**
+ * 支付成功发券消费者：
+ * - 幂等由数据库唯一索引（coupons.uk_coupon_member_order_type）保证；
+ * - 不再在关键路径使用 Redis 去重（Redis 异常不会导致消息被丢弃）；
+ * - 成功/重复均 ack；业务或数据库异常 nack 且 requeue=true，交由 RabbitMQ 重新投递，避免进无人消费的 DLQ。
+ *   注意：持续失败的「毒消息」会被反复重投，生产环境建议结合重试次数上限或人工监控，
+ *   此处优先保证不丢消息。
+ */
 @Component
 public class CouponConsumer {
 
     private static final Logger log = LoggerFactory.getLogger(CouponConsumer.class);
 
-    private final StringRedisTemplate redis;
-    private final CouponMapper couponMapper;
+    private final OrderPaidRewardService rewardService;
 
-    public CouponConsumer(StringRedisTemplate redis, CouponMapper couponMapper) {
-        this.redis = redis;
-        this.couponMapper = couponMapper;
+    public CouponConsumer(OrderPaidRewardService rewardService) {
+        this.rewardService = rewardService;
     }
 
     @RabbitListener(queues = RabbitConfig.COUPON_QUEUE)
     public void onOrderPaid(OrderPaidMessage msg,
                             Channel channel,
                             @Header(AmqpHeaders.DELIVERY_TAG) long deliveryTag) throws IOException {
-        String idempotentKey = "mq:consumed:coupon:" + msg.getMessageId();
         try {
-            Boolean firstTime = redis.opsForValue().setIfAbsent(idempotentKey, "1", Duration.ofHours(24));
-            if (!Boolean.TRUE.equals(firstTime)) {
-                log.info("优惠券消息重复，忽略：{}", msg.getMessageId());
-                channel.basicAck(deliveryTag, false);
-                return;
-            }
-
-            long amountCents = (msg.getTotalCents() != null && msg.getTotalCents() >= 3000) ? 500L : 300L;
-            couponMapper.insertIgnore(msg.getMemberId(), msg.getOrderId(), "PAID_GIFT", amountCents,
-                    LocalDateTime.now().plusDays(30));
-            log.info("支付成功发券：orderNo={}, memberId={}, amountCents={}",
-                    msg.getOrderNo(), msg.getMemberId(), amountCents);
-
+            rewardService.issueCoupon(msg);
             channel.basicAck(deliveryTag, false);
         } catch (Exception e) {
-            log.error("发券处理失败，messageId={}，转入死信队列", msg != null ? msg.getMessageId() : "null", e);
-            try {
-                redis.delete(idempotentKey);
-            } catch (Exception ignored) {
-            }
-            channel.basicNack(deliveryTag, false, false);
+            log.error("发券处理失败，messageId={}，重新入队等待重试",
+                    msg != null ? msg.getMessageId() : "null", e);
+            channel.basicNack(deliveryTag, false, true);
         }
     }
 }

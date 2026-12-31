@@ -10,13 +10,18 @@ import com.milktea.planet.exception.BusinessException;
 import com.milktea.planet.mapper.DrinkMapper;
 import com.milktea.planet.mapper.OrderMapper;
 import com.milktea.planet.mq.OrderPaidPublisher;
+import com.milktea.planet.service.DrinkCacheEvictor;
 import com.milktea.planet.service.OrderService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -28,11 +33,21 @@ public class OrderServiceImpl implements OrderService {
     private final OrderMapper orderMapper;
     private final DrinkMapper drinkMapper;
     private final OrderPaidPublisher orderPaidPublisher;
+    private final TransactionTemplate perOrderTransaction;
+    private final DrinkCacheEvictor cacheEvictor;
 
-    public OrderServiceImpl(OrderMapper orderMapper, DrinkMapper drinkMapper, OrderPaidPublisher orderPaidPublisher) {
+    public OrderServiceImpl(OrderMapper orderMapper,
+                            DrinkMapper drinkMapper,
+                            OrderPaidPublisher orderPaidPublisher,
+                            PlatformTransactionManager transactionManager,
+                            DrinkCacheEvictor cacheEvictor) {
         this.orderMapper = orderMapper;
         this.drinkMapper = drinkMapper;
         this.orderPaidPublisher = orderPaidPublisher;
+        this.cacheEvictor = cacheEvictor;
+        // 超时取消：每单独立事务（REQUIRES_NEW），单笔失败只回滚该笔的「状态 + 库存回补」
+        this.perOrderTransaction = new TransactionTemplate(transactionManager);
+        this.perOrderTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     @Override
@@ -46,6 +61,7 @@ public class OrderServiceImpl implements OrderService {
         if (affected == 0) {
             throw new BusinessException(ErrorCode.INSUFFICIENT_STOCK, "库存不足或饮品已下架，下单失败");
         }
+        cacheEvictor.evict(drinkId);   // 事务提交后删除饮品缓存
 
         // 2. 查询饮品信息（价格/名称快照）
         Drink drink = drinkMapper.selectById(drinkId);
@@ -109,7 +125,7 @@ public class OrderServiceImpl implements OrderService {
             throw new BusinessException(ErrorCode.CONFLICT, "订单状态已变化，请刷新后重试");
         }
         order.setStatus("PAID");
-        orderPaidPublisher.publishAfterCommit(order);   // 事务提交后发 MQ：发券、加积分、打小票
+        orderPaidPublisher.publishAfterCommit(order);   // 事务提交后发 MQ：发券、加积分
     }
 
     @Override
@@ -133,20 +149,26 @@ public class OrderServiceImpl implements OrderService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public int cancelTimeoutOrders(int timeoutMinutes) {
         LocalDateTime deadline = LocalDateTime.now().minusMinutes(timeoutMinutes);
         List<Order> expired = orderMapper.selectUnpaidBefore(deadline, 100);
         int cancelled = 0;
         for (Order order : expired) {
             try {
-                if (orderMapper.cancelTimeoutOrder(order.getId()) == 0) {
-                    continue;   // 已被支付/取消
+                // 每单独立事务：取消状态与库存回补要么一起提交，要么一起回滚
+                Boolean cancelledThisOrder = perOrderTransaction.execute(status -> {
+                    if (orderMapper.cancelTimeoutOrder(order.getId()) == 0) {
+                        return false;   // 已被支付/取消
+                    }
+                    restoreStock(order.getId());
+                    return true;
+                });
+                if (Boolean.TRUE.equals(cancelledThisOrder)) {
+                    cancelled++;
                 }
-                restoreStock(order.getId());
-                cancelled++;
             } catch (Exception e) {
-                log.error("取消超时订单失败，orderId={}", order.getId(), e);
+                // 该笔事务已回滚，记录后继续处理下一笔
+                log.error("取消超时订单失败，已回滚该笔，orderId={}", order.getId(), e);
             }
         }
         if (cancelled > 0) {
@@ -157,8 +179,11 @@ public class OrderServiceImpl implements OrderService {
 
     private void restoreStock(Long orderId) {
         List<OrderItem> items = orderMapper.selectItemsByOrderId(orderId);
+        List<Long> drinkIds = new ArrayList<>(items.size());
         for (OrderItem item : items) {
             drinkMapper.updateStockAdd(item.getDrinkId(), item.getQuantity());
+            drinkIds.add(item.getDrinkId());
         }
+        cacheEvictor.evictAll(drinkIds);   // 事务提交后删除对应饮品缓存
     }
 }

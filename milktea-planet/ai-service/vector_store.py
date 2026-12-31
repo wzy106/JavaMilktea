@@ -168,6 +168,18 @@ class QdrantVectorStore:
             raise VectorStoreError(f"读取集合信息失败: {resp.status_code} {resp.text[:200]}")
         return int(resp.json()["result"].get("points_count") or 0)
 
+    async def get_sample_payload(self, collection_name: str | None = None) -> dict | None:
+        """读取集合中一个样本点的 payload（用于识别伪向量构建的集合等）；失败/空集合返回 None。"""
+        name = collection_name or await self.resolve_collection()
+        resp = await self._client.post(
+            f"/collections/{name}/points/scroll",
+            json={"limit": 1, "with_payload": True, "with_vector": False},
+        )
+        if resp.status_code != 200:
+            return None
+        points = (resp.json().get("result") or {}).get("points") or []
+        return (points[0].get("payload") or {}) if points else None
+
     async def health(self) -> bool:
         try:
             r = await self._client.get("/readyz", timeout=2.0)

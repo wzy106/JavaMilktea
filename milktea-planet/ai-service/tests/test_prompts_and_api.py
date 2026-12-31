@@ -89,6 +89,28 @@ class AiServiceApiTest(unittest.TestCase):
             self.assertEqual(r.status_code, 200)
             self.assertEqual(r.json()["recommendations"][0]["name"], "生椰拿铁")
 
+    def test_recommend_accepts_all_known_preferences_and_default(self):
+        with TestClient(app) as client:
+            r = client.post("/api/ai/recommend", json={"mood": "开心", "preference": "奶茶"})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["recommendations"][0]["name"], "波霸奶茶")
+            r = client.post("/api/ai/recommend", json={"preference": "果茶"})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["recommendations"][0]["name"], "满杯柠檬茶")
+            r = client.post("/api/ai/recommend", json={"mood": "疲惫"})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["recommendations"][0]["name"], "波霸奶茶")
+            r = client.post("/api/ai/recommend", json={"preference": "咖啡", "max_price_cents": 1800})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["recommendations"][0]["name"], "生椰拿铁")
+
+    def test_recommend_rejects_unknown_preference_with_400(self):
+        with TestClient(app) as client:
+            r = client.post("/api/ai/recommend", json={"mood": "开心", "preference": "可乐"})
+            self.assertEqual(r.status_code, 400)
+            r = client.post("/api/ai/recommend", json={"preference": ""})
+            self.assertEqual(r.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

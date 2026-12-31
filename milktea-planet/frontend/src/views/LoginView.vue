@@ -24,7 +24,7 @@ const rules = {
   ],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
-    { min: 6, max: 32, message: '密码长度需在 6~32 位之间', trigger: 'blur' },
+    { min: 8, max: 32, message: '密码长度需在 8~32 位之间', trigger: 'blur' },
   ],
 }
 
@@ -85,7 +85,7 @@ async function onSubmit() {
             v-model="form.password"
             type="password"
             show-password
-            placeholder="6~32 位密码"
+            placeholder="8~32 位密码"
             @keyup.enter="onSubmit"
           />
         </el-form-item>
